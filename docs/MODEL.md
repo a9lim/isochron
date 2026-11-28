@@ -167,4 +167,4 @@ Sketched 2026-11-25 from the settled climate and the people's material base. Syn
 | People in 1870, 1913, 1950, 2000 (B) | ±20% of history's | 1.10, 1.80, 3.68, 6.97 | 1.27, 1.79, 2.52, 6.07 |
 | Shares at early takeoff: Asia, Africa, Americas, Europe, Oceania | 30–45, 20–30, 12–20, 4–8, 1–4% | 20, 26, 30, 2, 6% | now: 58, 20, 13, 9, 1% |
 
-Asia's targets are this base's plus an early start's premium, not Earth's shares; their low ends now sit above the base, and they were kept (no constant moved the shares beyond the draws' noise). Oceania's 1–4% assumes old soils the model doesn't carry, so its share follows its base (`docs/ROADMAP.md`).
+Asia's targets are this base's plus an early start's premium, not Earth's shares; their low ends now sit above the base, and they were kept (no constant moved the shares beyond the draws' noise). Oceania's 1–4% assumes old soils the model doesn't carry, so its share follows its base (`docs/CALIBRATION.md`).

@@ -24,19 +24,20 @@ Other tools document their arguments in their headers. `window.__isochron` expos
 ## Layout
 
 ```
-earth/          today's Earth on the level-7 grid, and its mantle's slabs (made by tools/earth/)
-boot.js         the page's first module: seed, level, the engine's thread started at once
-main.js         the page: clock, snapshots, views, scenarios, captions, figures, input, the loop
-src/grid/       the geodesic grid, its operators, transfers, multigrid
-src/engine/     the model, no DOM, a file per layer; planet.js steps them; worker.js, people-worker.js;
-                pool.js runs per-cell loops on threads (kernels.js registers them)
-src/gpu/        device.js, hierarchy.js, each layer's GPU path
-src/render/     the globe and its shader, the overlay, the key, the chart, figures, the sky
-tests/          node:test; gpu-*.test.mjs run on Dawn
-tools/          headless runs, surveys, fits; earth/ (Earth's data, scoring), people/ (cached openings)
-docs/MODEL.md   equations, constraints, calibration targets
-docs/ROADMAP.md what's open and next
-about.md        the public about panel
+earth/              today's Earth on the level-7 grid, and its mantle's slabs (made by tools/earth/)
+boot.js             the page's first module: seed, level, the engine's thread started at once
+main.js             the page: clock, snapshots, views, scenarios, captions, figures, input, the loop
+src/grid/           the geodesic grid, its operators, transfers, multigrid
+src/engine/         the model, no DOM, a file per layer; planet.js steps them; worker.js, people-worker.js;
+                    pool.js runs per-cell loops on threads (kernels.js registers them)
+src/gpu/            device.js, hierarchy.js, each layer's GPU path
+src/render/         the globe and its shader, the overlay, the key, the chart, figures, the sky
+tests/              node:test; gpu-*.test.mjs run on Dawn
+tools/              headless runs, surveys, fits; earth/ (Earth's data, scoring), people/ (cached openings)
+docs/MODEL.md       equations, constraints, calibration targets
+docs/ROADMAP.md     the batches planned and landed, the work outside them
+docs/CALIBRATION.md where the model departs from its targets, what was tried, what's next
+about.md            the public about panel
 ```
 
 ## Conventions

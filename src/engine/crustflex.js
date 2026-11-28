@@ -15,7 +15,7 @@
 // stood single cells km above and below their neighbours (a lake in every low
 // one); an orogen is weak, its plateau near Airy (Tibet's; from memory), and its
 // foreland basin is the downgoing plate's, which the grid consumes (docs/
-// ROADMAP.md). So the flexure is an incremental
+// CALIBRATION.md). So the flexure is an incremental
 // correction to the Airy elevation (synthesis), kept in each plate's frame as
 // the crust is (FRAME_EXTRA's `cf`, m, up), with the column's mass it last saw
 // (`mq`, ρh in g/cm³·km):
