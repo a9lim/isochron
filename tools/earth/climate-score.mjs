@@ -4,6 +4,7 @@
 // year's temperature, the year's rain, the Köppen groups), the sea's surface and its ice by latitude,
 // and the Köppen classes (the observations classified with the sim's own thresholds, hard, as the
 // sim's months are).
+// The rain's trough by 10° sector and point of the year against GPCP's (obs.py's pall), in degrees of latitude.
 // The top of the atmosphere against CERES EBAF (obs.py's sdn, sup, supc, olr, olrc): the sunlight
 // reflected and the outgoing longwave, clear and all-sky, per cell through the year (the energy
 // balance's 24 samples, two a month), by cell and by 10° zone, and the clouds' forcing.
@@ -26,6 +27,7 @@ import { SEAHEAT } from '../../src/engine/seaheat.js';
 import { AIRHEAT } from '../../src/engine/airheat.js';
 import { CLOUDS, shortwave, longwave } from '../../src/engine/clouds.js';
 import { SOIL } from '../../src/engine/soil.js';
+import { monthPhase } from '../../src/engine/orbit.js';
 
 Object.assign(CLIMATE, JSON.parse(process.argv[2] || '{}'));
 Object.assign(VEG, JSON.parse(process.env.VEGO || '{}'));
@@ -98,7 +100,9 @@ const REGIONS = [
 const reg0 = () => ({ a: 0, tj: [0, 0], tl: [0, 0], ty: [0, 0], py: [0, 0], gs: new Float64Array(5), go: new Float64Array(5) });
 const R = REGIONS.map(reg0), ALL = reg0();
 const conf = Array.from({ length: 5 }, () => new Float64Array(5));
-let agree = 0, agreeG = 0, la = 0, e2y = 0, e2j = 0, e2l = 0, bias = 0, lp2 = 0;
+let agree = 0, agreeG = 0, la = 0, e2y = 0, e2j = 0, e2l = 0, bias = 0, lp2 = 0, e2s = 0, ph2 = 0, ph1 = 0, phw = 0, sa = 0, e2ss = 0, sph1 = 0, sphw = 0;
+// The year's first harmonic of monthly values: its amplitude (K) and the day it peaks (months centred at (m + ½)/12).
+const harmonic = v => { let c = 0, s = 0; for (let m = 0; m < 12; m++) { const w = 2 * Math.PI * (m + 0.5) / 12; c += v[m] * Math.cos(w); s += v[m] * Math.sin(w); } return [Math.hypot(c, s) / 6, ((Math.atan2(s, c) / (2 * Math.PI) + 1) % 1) * 365]; };
 const tm = new Float64Array(12), pm = new Float64Array(12), to = new Float64Array(12), po = new Float64Array(12);
 const zband = Array.from({ length: 18 }, () => ({ la: 0, lt: 0, lo: 0, sa: 0, st: 0, so: 0, ia: 0, is: 0, io: 0 }));
 for (let i = 0; i < n; i++) {
@@ -114,6 +118,9 @@ for (let i = 0; i < n; i++) {
     const jan = north ? 0 : 6, jul = north ? 6 : 0;
     e2y += a * (ty - yo) ** 2; e2j += a * (tm[jan] - to[jan]) ** 2; e2l += a * (tm[jul] - to[jul]) ** 2; bias += a * (ty - yo);
     lp2 += a * Math.log((py + 50) / (pyo + 50)) ** 2;
+    // The seasons' shape: every month's departure from its year (amplitude and phase alike), and the peak's day weighted by the observed swing.
+    for (let m = 0; m < 12; m++) e2s += a * ((tm[m] - ty) - (to[m] - yo)) ** 2 / 12;
+    { const [, ds] = harmonic(tm), [Ao, dobs] = harmonic(to), d = ((ds - dobs + 547.5) % 365) - 182.5; ph2 += a * Ao * d * d; ph1 += a * Ao * d; phw += a * Ao; }
     const add = r => { r.a += a; r.tj[0] += a * tm[0]; r.tj[1] += a * to[0]; r.tl[0] += a * tm[6]; r.tl[1] += a * to[6]; r.ty[0] += a * ty; r.ty[1] += a * yo; r.py[0] += a * py; r.py[1] += a * pyo; r.gs[gs] += a; r.go[go] += a; };
     add(ALL);
     REGIONS.forEach(([, l0, l1, o0, o1], k) => { const L = lat(i), Lo = lon(i); if (L >= l0 && L < l1 && Lo >= o0 && Lo < o1) add(R[k]); });
@@ -125,6 +132,14 @@ for (let i = 0; i < n; i++) {
       iceO += (O.icec[12 * i + m] > 0.15 ? 1 : 0) / 12;
     }
     ice = clim.snowAnn[i];
+    // The sea's seasons where it stays open all year: every month's departure from its year, and the peak's day.
+    if (iceO === 0 && clim.snowAnn[i] < 0.01) {
+      const sm = new Float64Array(12), so = new Float64Array(12);
+      for (let m = 0; m < 12; m++) { sm[m] = clim.T12[12 * i + m] + (clim.ocean ? clim.ocean.fine.sst[i] : 0); so[m] = O.sst[12 * i + m]; }
+      for (let m = 0; m < 12; m++) e2ss += a * ((sm[m] - ty) - (so[m] - yo)) ** 2 / 12;
+      const [, ds] = harmonic(sm), [Ao, dob] = harmonic(so), d = ((ds - dob + 547.5) % 365) - 182.5;
+      sa += a; sph1 += a * Ao * d; sphw += a * Ao;
+    }
     SEAS.forEach(([, l0, l1, o0, o1], k) => { const L = lat(i), Lo = lon(i); if (L >= l0 && L < l1 && (o0 <= o1 ? Lo >= o0 && Lo < o1 : Lo >= o0 || Lo < o1)) { const q = SR[k]; q.a += a; q.t += a * Math.max(-1.8, ty); q.o += a * yo; q.i += a * ice; q.io += a * iceO; } });
     zband[b].sa += a; zband[b].st += a * Math.max(-1.8, ty); zband[b].so += a * yo;
     zband[b].ia += a; zband[b].is += a * ice; zband[b].io += a * iceO;
@@ -171,6 +186,36 @@ const toa = (() => {
   }
   return { sim, ob, zb, mean, rms, zsw: zr('sup'), zlw: zr('olr'), zswc: zr('supc'), zlwc: zr('olrc'), cs: Math.sqrt(c2s / A), cl: Math.sqrt(c2l / A) };
 })();
+// ── The rain's trough: per 10° sector and point of the year, its latitude within ±30° (each 2° band's mean
+// rain, as a soft maximum: weights (P/P_max)⁴), the sim's rain at the point against GPCP's months in it;
+// rms over the sectors and points, and over the sectors mostly land or sea (their share of ±20°) ──
+const trough = (() => {
+  const NP = 6, ph = Array.from({ length: 12 }, (_, m) => Math.floor(((monthPhase(m) % 1) + 1) % 1 * NP) % NP);
+  const at = rain => {
+    const s = new Float64Array(36 * 30), a = new Float64Array(36 * 30), out = new Float64Array(36);
+    for (let i = 0; i < n; i++) { const L = lat(i); if (L < -30 || L >= 30) continue; const v = rain(i); if (!Number.isFinite(v)) continue;
+      const k = clim.sector[i] * 30 + Math.floor((L + 30) / 2); s[k] += v * g.area[i]; a[k] += g.area[i]; }
+    for (let q = 0; q < 36; q++) {
+      let mx = 0; for (let b = 0; b < 30; b++) mx = Math.max(mx, a[q * 30 + b] ? s[q * 30 + b] / a[q * 30 + b] : 0);
+      let w = 0, l = 0; for (let b = 0; b < 30; b++) { const x = (a[q * 30 + b] ? s[q * 30 + b] / a[q * 30 + b] / mx : 0) ** 4; w += x; l += x * (-29 + 2 * b); }
+      out[q] = l / w;
+    }
+    return out;
+  };
+  const land = new Float64Array(36), all = new Float64Array(36);
+  for (let i = 0; i < n; i++) { const L = lat(i); if (L < -20 || L >= 20) continue; all[clim.sector[i]] += g.area[i]; if (clim.landMask[i]) land[clim.sector[i]] += g.area[i]; }
+  const e = { all: [0, 0], land: [0, 0], sea: [0, 0] };
+  for (let p = 0; p < NP; p++) {
+    const months = [...Array(12).keys()].filter(m => ph[m] === p);
+    const o = at(i => months.reduce((t, m) => t + O.pall[12 * i + m], 0)), sm = at(i => clim.Pph[p][i]);
+    for (let q = 0; q < 36; q++) {
+      const d2 = (sm[q] - o[q]) ** 2, f = land[q] / all[q];
+      e.all[0] += d2; e.all[1]++;
+      if (f > 0.4) { e.land[0] += d2; e.land[1]++; } else if (f < 0.1) { e.sea[0] += d2; e.sea[1]++; }
+    }
+  }
+  return Object.fromEntries(Object.entries(e).map(([k, [s, c]]) => [k, Math.sqrt(s / c)]));
+})();
 // Machine-readable (JSON=1): the summary, the zonal sea surface and sea ice errors, and each region's.
 {
   let se = 0, sw = 0, ie = 0, iw = 0;
@@ -180,7 +225,9 @@ const toa = (() => {
   }
   var J = {
     settled: s.settled, meanT: s.meanT, meanP: s.meanP, landP: s.landP,
-    rmsY: Math.sqrt(e2y / la), rmsJ: Math.sqrt(e2j / la), rmsL: Math.sqrt(e2l / la), bias: bias / la, rain: Math.sqrt(lp2 / la),
+    rmsY: Math.sqrt(e2y / la), rmsJ: Math.sqrt(e2j / la), rmsL: Math.sqrt(e2l / la), rmsS: Math.sqrt(e2s / la), phase: Math.sqrt(ph2 / phw), phaseBias: ph1 / phw, bias: bias / la, rain: Math.sqrt(lp2 / la),
+    seaS: Math.sqrt(e2ss / sa), seaPhase: sph1 / sphw,
+    trough: trough.all, troughLand: trough.land, troughSea: trough.sea,
     sea: Math.sqrt(se / sw), ice: Math.sqrt(ie / iw), koppen: agree / la, group: agreeG / la,
     seas: Math.sqrt(SR.reduce((s, q) => s + (q.a ? (q.t / q.a - q.o / q.a) ** 2 : 0), 0) / SR.filter(q => q.a).length),
     groups: [...'ABCDE'].map((c, k) => [ALL.gs[k] / ALL.a, ALL.go[k] / ALL.a]),
@@ -193,13 +240,15 @@ const toa = (() => {
 if (process.env.JSON) { console.log(JSON.stringify(J)); process.exit(0); }
 const f1 = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 const groups = r => [...'ABCDE'].map((c, k) => `${c}${Math.round(100 * r.gs[k] / r.a)}/${Math.round(100 * r.go[k] / r.a)}`).join(' ');
-const sum = `land T rms: year ${f1(Math.sqrt(e2y / la))} K (bias ${f1(bias / la)}), Jan ${f1(Math.sqrt(e2j / la))}, Jul ${f1(Math.sqrt(e2l / la))} · rain log-ratio rms ${f1(Math.sqrt(lp2 / la), 2)} · Köppen class ${f1(100 * agree / la, 0)}%, group ${f1(100 * agreeG / la, 0)}%`;
+const sum = `land T rms: year ${f1(Math.sqrt(e2y / la))} K (bias ${f1(bias / la)}), Jan ${f1(Math.sqrt(e2j / la))}, Jul ${f1(Math.sqrt(e2l / la))}, seasons ${f1(Math.sqrt(e2s / la))} (peak ${f1(ph1 / phw, 0)} ± ${f1(Math.sqrt(ph2 / phw), 0)} days) · rain log-ratio rms ${f1(Math.sqrt(lp2 / la), 2)} · Köppen class ${f1(100 * agree / la, 0)}%, group ${f1(100 * agreeG / la, 0)}%`;
 console.log(`settled ${s.settled || 'not'} (${((performance.now() - t0) / 1000).toFixed(0)} s) · mean ${f1(s.meanT)} °C · rain ${f1(s.meanP, 0)} mm/yr (land ${f1(s.landP, 0)}) · lakes ${f1(lakes.built ? lakes.stats().area / 1e6 : NaN, 2)} M km²`);
 { const o = clim.seaHeat, L = [-50, -30, 0, 26, 45, 60, 70], h = o.transport(L);
   console.log(`sea: overturning ${f1(o.stats.sv)} Sv (channels' Ekman S ${f1(o.ek.S)} N ${f1(o.ek.N)}; sinking ${f1(o.deep)} °C), gyres ${f1(o.stats.gyre)} Sv at most, ${o.stats.sweeps} sweeps · its heat north, PW: ${L.map((la, k) => `${la}° ${h[k].toFixed(2)}`).join(', ')}`); }
 { const a = clim.airHeat;
   console.log(`air: H ${f1(AIRHEAT.H, 2)} km, the year's rotational wind ${f1(a.stats.urms)} m/s rms, ψ in ${a.stats.it} iterations`); }
 console.log(sum);
+console.log(`the open sea's seasons: ${f1(Math.sqrt(e2ss / sa), 2)} K rms, peaking ${f1(sph1 / sphw, 0)} days from OISST's`);
+console.log(`the rain's trough against GPCP's, by sector and season: ${f1(trough.all)}° rms (land ${f1(trough.land)}°, sea ${f1(trough.sea)}°)`);
 console.log(`groups (sim/obs % of land): ${groups(ALL)}`);
 { const m = toa.mean, c = clim.clouds ? clim.clouds.stats : null;
   console.log(`top of the atmosphere, sim/CERES W/m²: reflected ${f1(m.s.sup)}/${f1(m.o.sup)} (clear ${f1(m.s.supc)}/${f1(m.o.supc)}), OLR ${f1(m.s.olr)}/${f1(m.o.olr)} (clear ${f1(m.s.olrc)}/${f1(m.o.olrc)}); cloud forcing SW ${f1(m.s.sup - m.s.supc)}/${f1(m.o.sup - m.o.supc)}, LW ${f1(m.s.olrc - m.s.olr)}/${f1(m.o.olrc - m.o.olr)}${c ? `; cover ${f1(100 * c.cover, 0)}% (low ${f1(100 * c.lo, 0)}, high ${f1(100 * c.hi, 0)})` : ''}`);
