@@ -46,12 +46,12 @@ Each layer's form, grid, step and constants, and the calibration targets. Each s
 
 | Layer | Code | Form |
 |---|---|---|
-| Energy balance | `climate.js` `CLIMATE` | Level 5, mean + two harmonics (COCG, BiCGSTAB): C ∂T/∂t = S(1 − α) − (A + BT) + L_c + 5.35 ln(CO₂/CO₂₀) + F + ∇·D∇h; A 235.6, B 2.09, land OLR at T − `OLR_Z` 0.65 Γz; D = 0.6 (1 − 0.615 sin²φ), `D_SEASON` 0.22; C 7.9 sea, 0.6 land, 1.2 ice W yr m⁻² K⁻¹, lakes `C_WATER` 0.1325 a metre to `LAKE_MIX` 20 m (≥ land; land's while frozen; `heatCapacity`); albedo at 24 points, Anderson-mixed to 0.02 K. Fine cells (B + K + ikωC) T̂ = F̂ + L + K T̂ₘ, K 8 W m⁻² K⁻¹; lapse 5.4 K/km. h = T + s(φ) `MSE` 0.88 K/mm · r W_s(T_s) + `MSE_Z` 0.7 (g/c_p − Γ) z; r column humidity (soft at 1, a cycle behind, relaxed by half); s 0.3 within 10° to 1 past 25°; per edge D(1 + μ), μ = s ∂q/∂T, plus a lagged rest exact at the fixed point. |
+| Energy balance | `climate.js` `CLIMATE` | Level 5, mean + two harmonics (COCG, BiCGSTAB): C ∂T/∂t = S(1 − α) − (A + BT) + L_c + 5.35 ln(CO₂/CO₂₀) + F + ∇·D∇h; A 235.6, B 2.09, land OLR at T − `OLR_Z` 0.65 Γz; D = 0.6 (1 − 0.615 sin²φ), `D_SEASON` 0.22; C 8.3 sea, 0.44 land, 1.2 ice W yr m⁻² K⁻¹, lakes `C_WATER` 0.1325 a metre to `LAKE_MIX` 20 m (≥ land; land's while frozen; `heatCapacity`); albedo at 24 points, Anderson-mixed to 0.02 K. Fine cells (B + K + ikωC) T̂ = F̂ + L + K T̂ₘ, K 8 W m⁻² K⁻¹; lapse 5.4 K/km. h = T + s(φ) `MSE` 0.88 K/mm · r W_s(T_s) + `MSE_Z` 0.7 (g/c_p − Γ) z; r column humidity (soft at 1, a cycle behind, relaxed by half); s 0.3 within 10° to 1 past 25°; per edge D(1 + μ), μ = s ∂q/∂T, plus a lagged rest exact at the fixed point. |
 | Clouds | `clouds.js` | High 0.27 (1 − e^{−P/0.72 mm/day}), top 220 K replacing A + BT over its share; low by column humidity, stratocumulus by EIS 7.1–15.3 K over open sea 45–60°; adding-formula shortwave; clear sky ≤ 300 W/m². |
 | Air's heat | `airheat.js` | Rotational surface wind (∇²ψ = ζ) as edge fluxes of 1 km of air; sums to zero. |
 | Sea's heat | `seaheat.js`, `ocean.js` | ρc_p(ΣF_in θ_in − F_out θ) = λA(θ − T); Stommel gyres ε∇²ψ + ∂ψ/∂λ = a² curl τ/2Ωρ₀, plus overturning where a latitude circle is all sea, `EKMAN` 0.37 of Ekman transport + `MIX` Sv; stress ρ_a C_D √(\|u\|² + G²) u, G 6 m/s past 30° (a tenth within 10°). T′ to upwelling: coastal Ekman; equatorial `UPWELL_EQ` × west-to-east basin position × e^{−(φ/5.5°)²}. |
 | Deep sea | `deepsea.js` | Two layers (standard: Held and others 2010; Geoffroy and others 2013): C_D dθ/dt = γ(T − θ), γ 1.03 W m⁻² K⁻¹, C_D 149 W yr m⁻² K⁻¹ a m² of sea (CMIP5's 0.73, 106 a m² of planet ÷ 0.71), less under sea ice; exact; the balance charged γ(1 − e^{−x})/x, x = γs/C_D over the last cycle's span s; live at the people's dials, else at balance. |
-| Circulation | `climate.js` | ITCZ per 10° sector, 2° bands weighted e^{score/0.6 K}, score = T (sea T + T′) − 1.5 K per mm short of 0.82 saturation, interpolated by longitude. Hadley edge √ΔT/Ω (30° at 28 K); subpolar lows 2.05× edge; −0.6 hPa/K; r u + f k×u = −∇p/ρ. |
+| Circulation | `climate.js` | ITCZ per 10° sector at its energy flux equator: 2° bands (±30°) weighted e^{score/0.15 K}, score = H̄ + 1.2 (H − H̄), H = T + geo + ∫ s dq from the equator (the energy balance's own transport, s the latent share; H̄ the year's), within 0.45 rad, interpolated by longitude. Hadley edge √ΔT/Ω (30° at 28 K); subpolar lows 2.05× edge; −0.6 hPa/K; r u + f k×u = −∇p/ρ. |
 | Moisture | `climate.js`, `gpu/moisture.js` | ∇·(uW) − ∇·(κ∇W) = E − P at six points of the year; rain (W_s/60) e^{CONV_A(r − 0.743)} mm/day + orographic + background; descent raises r₀. |
 | Zones | `climate.js` | Köppen thresholds as logistics over 14 classes, widths the year's spread. |
 | Year | `year.js` | Level 4: C ∂T′/∂t = −BT′ + ∇·D∇T′ + F (Hasselmann), noise correlated over 1,500 km plus the veil, exact OU; rain z = ρT′/σ + √(1 − ρ²)η, ρ −0.3 land, +0.3 sea; live below ~56 yr/s, closure above ~180. |
@@ -109,18 +109,20 @@ Climate: today's Earth, level 6, tuned by `tools/earth/tune.mjs`, scored by `cli
 
 | Target | Model | Observed |
 |---|---|---|
-| Land temperature rms: year, January, July | 3.3, 5.2, 4.7 K | UDel |
-| July: Sahara, Middle East, US West | 30.0, 27.2, 13.9 °C | 32.5, 30.0, 21.3 |
-| SST by latitude rms; sea ice | 1.19 K; 0.037 | OISST |
-| Cold tongue (3° S–3° N, 140–90° W); west Pacific (5° S–5° N, 140–170° E) | 27.1; 28.6 °C | 25.2; 29.6 (OISST) |
-| Land rain; log-ratio rms | 845 mm/yr; 0.64 | 718 (UDel) |
-| Rain: India, Sahel, eastern Africa, Southeast Asia | 829, 634, 1,379, 2,760 mm/yr | 1,063, 508, 917, 2,162 (UDel) |
-| Köppen classes; groups agreeing | 51%; 74% of land | |
-| Reflected SW, clear; OLR, clear; cloud forcing SW, LW | 99.2, 53.9; 241.1, 269.1; −45.3, +28.1 W/m² | 99.0, 53.3; 240.4, 268.3; −45.7, +27.9 (CERES EBAF) |
-| Overturning; heat across 26° N | 8.5 Sv; 0.92 PW | |
-| Cycles to settle (today's Earth, level 6) | 14 | |
-| 2×CO₂, ice sheets held | 3.1 K | |
-| CO₂ +1%/yr from 280 ppm (`tools/climate-ramp.mjs`): warming at doubling (yr 70) against the balance; uptake κ | 1.90 against 2.92 K (0.65); 0.51 W m⁻² K⁻¹ | Geoffroy's two layers at this λ: 0.67, 0.59; CMIP5's κ 0.83 ± 0.41 (Forster and others 2013) |
+| Land temperature rms: year, January, July | 3.3, 4.8, 5.5 K | UDel |
+| Seasons' shape rms (each month's departure from its year): land, open sea; their peak's lag | 4.6, 1.23 K; 21, 17 days | UDel, OISST |
+| The rain's trough by 10° sector and point of the year | 6.0° rms (land 6.1, sea 6.2) | GPCP |
+| July: Sahara, Middle East, US West | 26.7, 28.4, 12.7 °C | 32.5, 30.0, 21.3 |
+| SST by latitude rms; sea ice | 1.18 K; 0.038 | OISST |
+| Cold tongue (3° S–3° N, 140–90° W); west Pacific (5° S–5° N, 140–170° E) | 25.5; 27.9 °C | 25.2; 29.6 (OISST) |
+| Land rain; log-ratio rms | 781 mm/yr; 0.66 | 718 (UDel) |
+| Rain: India, Sahel, eastern Africa, Southeast Asia | 806, 1,007, 2,008, 2,006 mm/yr | 1,063, 508, 917, 2,162 (UDel) |
+| Köppen classes; groups agreeing | 49%; 72% of land | |
+| Reflected SW, clear; OLR, clear; cloud forcing SW, LW | 100.1, 53.8; 240.2, 268.2; −46.2, +28.1 W/m² | 99.0, 53.3; 240.4, 268.3; −45.7, +27.9 (CERES EBAF) |
+| Overturning; heat across 26° N | 9.4 Sv; 1.04 PW | |
+| Cycles to settle (today's Earth, level 6) | 16 | |
+| 2×CO₂, ice sheets held | 3.2 K | |
+| CO₂ +1%/yr from 280 ppm (`tools/climate-ramp.mjs`): warming at doubling (yr 70) against the balance; uptake κ | 1.92 against 3.08 K (0.62); 0.51 W m⁻² K⁻¹ | Geoffroy's two layers at this λ: 0.67, 0.59; CMIP5's κ 0.83 ± 0.41 (Forster and others 2013) |
 | Plates' opening rms; correlation with Müller 2019 (`plates-score.mjs`) | 4.86 cm/yr; 0.916 | 4.43 cm/yr |
 | Hypsometry at the opening: land, mean, 90th, 99th (`tools/hypsometry.mjs`) | 27.1%, 0.67, 1.44, 4.15 km | 27.5%, 0.63, 1.37, 4.6 (ETOPO) |
 | Mean ocean depth; floor below 6 km (`tools/hypsometry.mjs`) | 3.84 km; 0.6% | 3.62 km; 0.5% |

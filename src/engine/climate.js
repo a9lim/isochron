@@ -24,10 +24,10 @@
 // column; read at sea level, Tibet's OLR ran ~30 W/m² above CERES's and its year ~5 K cold). Solved
 // on the level below the surface's (220 km cells): heat spreads over thousands of km.
 //
-// Circulation (synthesis). A template, not a solve: the ITCZ follows the
-// warmest latitudes in each sector of longitude, softly (at sea the water's surface, its
-// currents' and upwelling's anomaly with it, so it stands off a cold tongue; a band's air drier than
-// ITCZ_R of saturation counts against it, so a hot desert doesn't hold it), between the sectors' centres
+// Circulation (synthesis). A template, not a solve: the ITCZ stands at each sector of longitude's
+// energy flux equator, softly, where the energy balance's own transport of moist static energy has no
+// meridional part (the ITCZ near the energy flux equator: standard for zonal means, Kang and others 2008,
+// Bischoff and Schneider 2014, from memory), between the sectors' centres
 // by longitude, the Hadley cell's edge scales
 // as Held and Hou's, ∝ √ΔT / Ω, and surface pressure has the ITCZ's trough,
 // the subtropical highs, the subpolar lows and the polar highs, plus a low
@@ -148,8 +148,8 @@ export const CLIMATE = {
   // sea's and inland's, as west coasts do (Bergen's ~13 K against inland Scandinavia's ~20–25,
   // Seattle's against Spokane's; from memory). 0: none below the coarse grid's scale; ∞: the mixed capacity.
   SUB_K: 8,
-  C_OCEAN: 7.9,            // W yr m⁻² K⁻¹: a 60 m mixed layer
-  C_LAND: 0.6,             // Earth (from 0.3, then 0.46, 0.61: the air's column with the ground's seasonal layer)
+  C_OCEAN: 8.3,            // W yr m⁻² K⁻¹: a 63 m mixed layer (Earth; 7.9 before the energy flux equator)
+  C_LAND: 0.44,            // Earth (the air's column with the ground's seasonal layer; 0.6 before the energy flux equator)
   C_ICE: 1.2,
   // A lake's share of a land cell (`heatCapacity`): its water's to the depth a season's mixing reaches,
   // C_WATER a metre (ρ c_p over a year's seconds, standard), at least land's, and land's under its ice
@@ -175,16 +175,20 @@ export const CLIMATE = {
   OMEGA: 7.292e-5,         // rad/s, the planet's spin
   FRICTION: 4.5e-5,        // 1/s
   ITCZ_PEN: 0,             // K per (latitude/14°)²: the ITCZ's pull toward the equator, against the warmest latitude in each sector (Earth; 0.6, then 0.5 before the equator's upwelling, which cools it in its own right: India's monsoon 0.66 → ~0.95 of Earth's; 0.05 before the dry air's penalty)
-  ITCZ_MAX: 0.4,           // rad: the ITCZ's reach from the equator (Earth; 0.5 before the land's own evaporation; 0.35 kept India's monsoon trough at 20°)
+  ITCZ_MAX: 0.45,          // rad: the ITCZ's reach from the equator (Earth; 0.4 before the energy flux equator, 0.5 before the land's own evaporation)
   ITCZ_SMOOTH: 3,          // passes of the ITCZ's smoothing along the sectors
   // The ITCZ's latitude in each sector is its 2° bands' weighted by e^{score/ITCZ_SOFT} (K), not the best
   // band's: under moist static energy the tropics' temperature is flat, and the best of near-equal bands
-  // jumped ~15° from one cycle to the next, the deep tropics' rain with it. A band's score is its
-  // temperature less ITCZ_DRY per mm its column's water falls short of ITCZ_R of saturation (the last
-  // cycle's, at that point of the year): convection rises where the surface's moist static energy is
-  // greatest, so a hot desert's dry air doesn't hold the trough (the Sahara rained ~4× Earth's under it).
-  // One-sided: moister air earns nothing, or wherever the ITCZ stood would keep it (India's monsoon failed).
-  ITCZ_SOFT: 0.6, ITCZ_DRY: 1.5, ITCZ_R: 0.82,   // Earth
+  // jumped ~15° from one cycle to the next, the deep tropics' rain with it. A band's score is its moist
+  // static energy as the transport sees it (Climate.phase). It replaced the warmest latitude less a
+  // penalty for dry air (2026-11-28), which read the column the trough itself had wetted, so each point
+  // of the year locked onto where it rained before: two months late and ~15° too far south at the
+  // equinoxes (the trough against GPCP's by sector and season, 10.0° rms over land, 10.7° at sea).
+  ITCZ_SOFT: 0.15,         // Earth (0.6 under the warmest latitude)
+  // The seasons' weight in the ridge: the energy balance's transport gives D_SEASON/D (0.37), which kept
+  // the trough near the equator all year (India's monsoon trough at +1° in June–July, GPCP's +15°); the
+  // Hadley cells' seasonal transport is stronger than the diffusion that holds the seasons' temperatures.
+  ITCZ_KAP: 1.2,           // Earth
   // hPa per K: the low where it's warmer than its latitude, the high where it's colder, bounded softly at
   // THERMAL_MAX (hPa). Earth's winter highs over cold continents and lows over warm seas are ~1 hPa/K
   // (from memory). Earth: 0.75, then 0.4, 0.2, and 0.12 with the air's heat transport, whose winds at
@@ -193,7 +197,7 @@ export const CLIMATE = {
   // January's land 6.4 → 5.7 K rms, eastern North America's January 2 K colder; Siberia's July 2.5 K warm).
   // With moist static energy, 0.6: the deserts' and India's heat lows deepened as their summers warmed, and
   // at 1.15 India's monsoon flipped on and off from one cycle to the next (a wet India exported its heat).
-  THERMAL: 0.6, THERMAL_MAX: 30,   // Earth (1.0 before the land's own evaporation, 1.15 before moist static energy)
+  THERMAL: 0.9, THERMAL_MAX: 30,   // Earth (0.6 before the energy flux equator, 1.15 before moist static energy)
   // The Hadley edge, where the subtropical highs stand: Held and Hou's √ΔT/Ω, HADLEY degrees at
   // an equator-to-60° contrast of HADLEY_DT; the subpolar lows at LOWS of it. Earth: its highs at
   // ~30–35° and its lows at ~60–65° (the Southern Ocean's trough ~65° S; from memory), so its
@@ -204,13 +208,13 @@ export const CLIMATE = {
   // The subtropical highs' share that land takes away (smoothed over ~1,500 km): 0 zonal bands, 1
   // oceanic cells (Earth's highs sit over the eastern oceans, and their western flanks carry the sea's
   // air up the continents' east coasts: zonal bands left eastern China and the eastern US as deserts).
-  HIGH_LAND: 0.825,        // Earth (0.75 before the land's own evaporation, 0.85 before moist static energy)
-  CARRY: 0.5,              // share of the down-gradient (frictional) drift the moisture-bearing layer takes (Earth; 0.4 before)
+  HIGH_LAND: 0.775,        // Earth (0.825 before the energy flux equator)
+  CARRY: 0.4,              // share of the down-gradient (frictional) drift the moisture-bearing layer takes (Earth; 0.5 before the energy flux equator)
   KAPPA_W: 2.25e5,         // km²/day, eddy mixing of moisture in the storm tracks (Earth; 1.65e5 everywhere before, 1.95e5 before moist static energy)
   // The eddies' mixing is the storm tracks': KW_TROP of it in the deep tropics, the whole past KW_LAT[1]°
   // (smoothly from KW_LAT[0]°), where the mean circulation carries the water (standard in kind).
   KW_TROP: 0.075, KW_LAT: [10, 30],   // Earth
-  CONV_A: 13.6,            // convective rain = (W_s/60 mm) e^{a (r − r₀)} mm/day at column humidity r (Earth; 15.6 before)
+  CONV_A: 12.1,            // convective rain = (W_s/60 mm) e^{a (r − r₀)} mm/day at column humidity r (Earth; 13.6 before the energy flux equator)
   CONV_R0: 0.593,          //   (the shape of Bretherton and others' tropical fit, from memory; r₀ Earth, 0.743 before)
   RAIN_BG: 0.14,           // 1/day where the air isn't sinking (Earth; 0.08 ungated, then 0.12)
   // Descent (synthesis on Sverdrup's balance, βv = f ∂w/∂z: Rodwell and Hoskins's subtropical
@@ -219,7 +223,7 @@ export const CLIMATE = {
   // is a cell's descent, 0–1: it raises the humidity convection needs by SUB_R0 and holds back the
   // background rain by e^{−SUB_BG}. So the Sahara under the trades is dry while eastern China under
   // the summer's southerlies rains, at the same latitude.
-  SUB_V: 3, SUB_R0: 0.19, SUB_BG: 3.25,   // Earth (5, 0.15, 2.25 before the land's own evaporation; SUB_R0 0.11 before moist static energy)
+  SUB_V: 3, SUB_R0: 0.37, SUB_BG: 4.75,   // Earth (SUB_R0 0.19 and SUB_BG 3.25 before the energy flux equator)
   // The background rain needs moist air: its rate rises from nothing at a column humidity of BG_R1
   // to RAIN_BG at BG_R2 (smoothly; the humidity is the last solve's at that point of the year), so a
   // hot desert's air, holding much water but far from saturation, doesn't drizzle (synthesis).
@@ -338,18 +342,19 @@ const zonalAt = (zm, la) => { const x = (la + Math.PI / 2) / Math.PI * 90 - 0.5,
 
 /**
  * A point of the year's sea-level temperature on cells [a, b), and in the ITCZ's bands (±30°) each cell's
- * score: its temperature (at sea, the water's surface) less `dry` per mm its air is short of R of saturation
- * (Climate.phase, and the engine's pool's kernel).
+ * parts of the moist static energy the energy balance diffuses (Climate.phase, and the engine's pool's
+ * kernel): `dse` its sea-level temperature with the geopotential's share, `q` its latent part MSE r W_s(T_s)
+ * by the last cycle's water at this point (none at `L` 0), r held softly at 1 as `humidCells` holds it.
  */
 export function phaseCells(x, a, b) {
-  const { tau, Tf, T, band, land, elev, sst, W, dry, R, LAPSE, score } = x, T0 = Tf[0], T1 = Tf[1], T2 = Tf[2], T3 = Tf[3], T4 = Tf[4];
+  const { tau, Tf, T, band, land, elev, sst, W, L: ML, Z: MZ, LAPSE, dse, q } = x, T0 = Tf[0], T1 = Tf[1], T2 = Tf[2], T3 = Tf[3], T4 = Tf[4];
   const c = Math.cos(2 * Math.PI * tau), sv = Math.sin(2 * Math.PI * tau), c2 = c * c - sv * sv, s2 = 2 * sv * c;
   for (let i = a; i < b; i++) {
     const Ti = T[i] = T0[i] + T1[i] * c - T2[i] * sv + T3[i] * c2 - T4[i] * s2, bd = band[i];
     if (bd >= 30 && bd < 60) {
-      const L = land[i], t = Ti + (!L ? sst[i] : 0);
-      const short = dry > 0 ? Math.max(0, R * wsat(L ? Ti - LAPSE * elev[i] : Math.max(-1.8, t)) - W[i]) : 0;
-      score[i] = t - dry * short;
+      const L = land[i], ws = wsat(L ? Ti - LAPSE * elev[i] : Math.max(-1.8, Ti + sst[i])), v = W[i] / ws;
+      dse[i] = Ti + (L ? MZ * (9.77 - LAPSE) * elev[i] : 0);
+      q[i] = ML > 0 ? ML * ws * v / Math.sqrt(Math.sqrt(1 + v * v * v * v)) : 0;
     }
   }
 }
@@ -1368,26 +1373,42 @@ export class Climate {
     const T = this.scratch.f6, Tf = this.Tf;
     // Zonal means and the ITCZ by sector (at sea, the water's surface).
     const zm = new Float64Array(90), za = new Float64Array(90), sstA = this.ocean ? this.ocean.fine.sst : null;
-    // A band's score is its temperature less ITCZ_DRY per mm its air is short of ITCZ_R of saturation, by
-    // the last cycle's water at this point of the year (none before there is one): each cell's
-    // temperature and score (phaseCells, by chunk on the engine's pool), then summed in order.
-    const sec = new Float64Array(36 * 30), secA = new Float64Array(36 * 30);   // ±30° in 2° bands
-    const Wp = this.W[p], dry = this.warm ? C.ITCZ_DRY : 0, sc = this.scoreF || (this.scoreF = shared(Float64Array, n));
+    // The ITCZ is each sector's energy flux equator: where the energy balance's own transport, D w (ΔT +
+    // s Δq + Δgeo) on its edges (s the latent share), has no meridional part. Each sector's 2° bands
+    // (±30°) hold their mean sea-level temperature with the geopotential's share and latent part q
+    // (phaseCells, by chunk on the engine's pool, by the last cycle's water at this point: none before
+    // there is one), and H = T + geo + ∫ s dq from the equator outward; the ridge is of H̄ + ITCZ_KAP (H − H̄),
+    // the year's H̄ over the six points as each last had it (a cycle behind, as the water is).
+    const NB = 30, sec = new Float64Array(36 * NB), secQ = new Float64Array(36 * NB), secA = new Float64Array(36 * NB);   // ±30° in 2° bands
+    const dse = this.dseF || (this.dseF = shared(Float64Array, n)), qv = this.qF || (this.qF = shared(Float64Array, n));
     if (!this.sstZero && !sstA) this.sstZero = shared(Float32Array, n);
-    yield* parallel('phaseT', phaseCells, { tau, Tf, T, band: this.band, land: this.landMask, elev: this.elevPos, sst: sstA || this.sstZero, W: Wp, dry, R: C.ITCZ_R, LAPSE: C.LAPSE, score: sc }, n);
+    yield* parallel('phaseT', phaseCells, { tau, Tf, T, band: this.band, land: this.landMask, elev: this.elevPos, sst: sstA || this.sstZero, W: this.W[p], L: this.warm ? C.MSE : 0, Z: C.MSE_Z, LAPSE: C.LAPSE, dse, q: qv }, n);
     for (let i = 0; i < n; i++) {
       const b = this.band[i], a = g.area[i];
       zm[b] += T[i] * a; za[b] += a;
-      if (b >= 30 && b < 60) { const k = this.sector[i] * 30 + b - 30; sec[k] += sc[i] * a; secA[k] += a; }
+      if (b >= 30 && b < 60) { const k = this.sector[i] * NB + b - 30; sec[k] += dse[i] * a; secQ[k] += qv[i] * a; secA[k] += a; }
     }
     for (let b = 0; b < 90; b++) zm[b] = za[b] > 0 ? zm[b] / za[b] : 0;
+    const sB = this.itczShare || (this.itczShare = Float64Array.from({ length: NB - 1 }, (_, b) => latentShare(Math.sin((-28 + 2 * b) * Math.PI / 180), C)));   // between bands b and b + 1
+    const Hh = this.itczH || (this.itczH = new Float64Array(NP * 36 * NB)), have = this.itczHave || (this.itczHave = new Uint8Array(NP));
+    for (let s = 0; s < 36; s++) {
+      const o = (p * 36 + s) * NB, k0 = s * NB, at = b => (secA[k0 + b] > 0 ? b : b < 15 ? b + 1 : b - 1);   // an empty band reads its equatorward neighbour's
+      const Tb = b => sec[k0 + at(b)] / secA[k0 + at(b)], Qb = b => secQ[k0 + at(b)] / secA[k0 + at(b)];
+      Hh[o + 15] = Tb(15);
+      for (let b = 15, acc = 0; b < NB - 1; b++) { acc += sB[b] * (Qb(b + 1) - Qb(b)); Hh[o + b + 1] = Tb(b + 1) + acc; }
+      for (let b = 15, acc = 0; b > 0; b--) { acc -= sB[b - 1] * (Qb(b) - Qb(b - 1)); Hh[o + b - 1] = Tb(b - 1) + acc; }
+    }
+    have[p] = 1;
+    let nh = 0; for (let k = 0; k < NP; k++) nh += have[k];
+    const kap = C.ITCZ_KAP;
     // Each sector's bands weighted by e^{score/ITCZ_SOFT} (the best band's alone at 0).
     const itcz = new Float64Array(36), score = new Float64Array(30);
     for (let s = 0; s < 36; s++) {
       let best = -1e9, bb = 15;
       for (let b = 0; b < 30; b++) {
-        const k = s * 30 + b, la = -29 + 2 * b;
-        score[b] = secA[k] > 0 ? sec[k] / secA[k] - C.ITCZ_PEN * (la / 14) * (la / 14) : -Infinity;
+        const la = -29 + 2 * b, here = Hh[(p * 36 + s) * NB + b];
+        let mean = 0; for (let k = 0; k < NP; k++) if (have[k]) mean += Hh[(k * 36 + s) * NB + b] / nh;
+        score[b] = mean + kap * (here - mean) - C.ITCZ_PEN * (la / 14) * (la / 14);
         if (score[b] > best) { best = score[b]; bb = b; }
       }
       let lat = -29 + 2 * bb;
