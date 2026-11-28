@@ -32,6 +32,7 @@
 // grid would cost four times as much a step); on a finer engine the fields are restricted to it
 // and the write-back prolonged from it (src/grid/transfer.js).
 import { NZ, CLIMATE } from './climate.js';
+import { EARTH_RADIUS_KM } from './plates.js';
 import { restrict, prolong } from '../grid/transfer.js';
 import { Dust, NP } from './dust.js';
 import { LIFE } from './life.js';
@@ -45,7 +46,9 @@ import { shared } from './shared.js';
 export const SULF = { LEVEL: 5, H: 2000, VD: 0.002, SCAV: 0.07, MEE: 8 };
 
 /** The fields the people read, and how many values a cell each. */
-export const FIELDS = { elev: 1, ice: 1, T12: 12, P12: 12, ft: 1, fg: 1, npp: 1, zones: NZ, runoff: 1, discharge: 1, lake: 1, perma: 1, sigT: 1, sigTy: 1, sigP: 1, sea: 1, lakeEx: 1, reg: 1, p0: 1, ero: 1, arc: 1, phi: 1, age: 1, wind: 18, cur: 3, seaIce: 1, rh: 1, aq: 1, aqR: 1, dep: 1, down: 1 };
+export const FIELDS = { elev: 1, ice: 1, T12: 12, P12: 12, ft: 1, fg: 1, npp: 1, zones: NZ, runoff: 1, discharge: 1, lake: 1, perma: 1, sigT: 1, sigTy: 1, sigP: 1, sea: 1, lakeEx: 1, reg: 1, p0: 1, ero: 1, arc: 1, phi: 1, age: 1, coal: 1, wind: 18, cur: 3, seaIce: 1, rh: 1, aq: 1, aqR: 1, dep: 1, down: 1 };
+/** km: how far behind its trench an arc's volcanism and ores stand, as the people read them (`fieldsOf`). */
+export const ARC_REACH = 200;
 /** A lake's shore: its cells wet past this share of their area, and their neighbours. */
 export const LAKE_SHORE = 0.05;
 
@@ -111,12 +114,18 @@ export function fieldsOf(P, f = null, T = null) {
   const Rv = P.rivers(), Qr = Rv.Qn;   // the rivers' year's mean discharge (Planet.rivers), not the landscape's own (its erosion's, read between its steps), and their own: the people keep their canals' books
   const pp = P.life.lakePP, lw = c.lakeWet, lakeAt = j => (!tec.sea[j] && lw[j] > LAKE_SHORE ? LIFE.E_LAKE * (pp[j] || 0) : 0);
   const shoreLake = i => { if (tec.sea[i] || !pp) return 0; let m = lakeAt(i); for (let t = G.nbrOff[i]; t < G.nbrOff[i + 1]; t++) m = Math.max(m, lakeAt(G.nbr[t])); return m; };
+  // The arcs as the people's ores read them: the most arc volcanism within ARC_REACH of a cell. The plates keep it
+  // at the trench, offshore where ocean sinks under a continent; the volcanic front and its porphyry belts stand
+  // ~100–300 km behind it (from memory), on land.
+  const arcNear = Float64Array.from(tec.arc), ringsA = Math.max(1, Math.round(ARC_REACH / (EARTH_RADIUS_KM * Math.sqrt(4 * Math.PI / N))));
+  for (let k = 0; k < ringsA; k++) { const a = Float64Array.from(arcNear); for (let i = 0; i < N; i++) for (let t = G.nbrOff[i]; t < G.nbrOff[i + 1]; t++) if (a[G.nbr[t]] > arcNear[i]) arcNear[i] = a[G.nbr[t]]; }
   const src = {
     elev: i => tec.sea[i] ? Math.min(-1e-3, tec.elev[i] - s) : Math.max(1e-3, tec.elev[i] - s), ice: i => P.ice.H[i], ft: i => P.life.veg.ft[i], fg: i => P.life.veg.fg[i], npp: i => P.life.veg.pi[i],
     runoff: i => c.runoff[i], discharge: i => Qr[i], lake: i => c.lakeWet[i], perma: i => c.soil.permafrost[i],
     sigT: i => sigT[i], sigTy: i => sigT[i] * Math.sqrt(sp.mem[i]), sigP: i => (map[i] > 1 ? P.year.annualRainSpread(i, map[i]) : 0),
     sea: coastSea, lakeEx: shoreLake, reg: i => P.regolith.h[i], p0: i => P.regolith.p0(i), ero: i => P.land.erosion[i] || 0,
-    arc: i => tec.arc[i], phi: i => tec.phi[i], age: i => Math.max(0, tec.t - tec.tf[i]),   // the ores' geology: arc volcanism, the felsic fraction, the crust's age (Myr)
+    arc: i => arcNear[i], phi: i => tec.phi[i], age: i => Math.max(0, tec.t - tec.tf[i]),   // the ores' geology: arc volcanism, the felsic fraction, the crust's age (Myr)
+    coal: i => (tec.coalShare ? tec.coalShare[i] : -1),   // today's Earth's coal-bearing share (src/engine/earth.js); −1 where the people's rule places it
     rh: i => c.humidHot(i),   // the column's humidity at the year's warmest point (the people's wet bulb)
     aq: i => c.soil.A[i], aqR: i => c.soil.Ar[i],   // the aquifer's store (mm) and its recharge (mm/yr: src/engine/soil.js), the people's wells'
     dep: i => (dustOut && !tec.sea[i] ? dustOut.depAnn[i] : 0),   // dust's deposition (kg m⁻² yr⁻¹), the uplands' renewal beside fresh rock's

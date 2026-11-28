@@ -27,6 +27,20 @@ test("Earth's opening at level 6: the sea at the datum, the bed within tens of m
   assert.ok(ice > 27 && ice < 31, `grounded ice ${ice.toFixed(1)} M km³ (Antarctica and Greenland ~29)`);
 });
 
+test("Earth's opening holds its geology for the people: its arcs where ocean sinks, its cratons' ages, its coal (each else silently the seeded planets' rules)", async () => {
+  const P = await openPlanet('earth', { level: 6, earth: data });
+  const tec = P.tec, n = P.grid.n;
+  let arcs = 0, old = 0, coal = 0;
+  for (let i = 0; i < n; i++) {
+    if (tec.arc[i] > 0.1) arcs++;
+    if (tec.phi[i] >= 0.5 && tec.t - tec.tf[i] > 2200) old++;   // past the noise's 2.1 Gyr: TC1's Archean
+    if (tec.coalShare && tec.coalShare[i] > 0.5) coal++;
+  }
+  assert.ok(arcs > 50, `arcs seeded from the slabs on ${arcs} cells`);
+  assert.ok(old > 200, `${old} continental cells older than 2.2 Gyr`);
+  assert.ok(coal > 50, `${coal} cells mostly over coal`);
+});
+
 test("Earth's baked plates: each one piece, and a deforming zone split by how it moves (Baja rides the Pacific with the sea west of it)", () => {
   const g = buildGrid(data.level), n = g.n, plate = data.plate, seen = new Uint8Array(n), stack = new Int32Array(n);
   let pieces = 0;

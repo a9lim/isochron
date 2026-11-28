@@ -466,6 +466,7 @@ export const PEOPLE = {
   Z_UP: 6, W_UP: 0.25,
   Z_IND: 7, W_IND: 0.06, COAL_MIN: 5, H_IND: 0.02, C_IND: 2e-3, R_IND: 0.05, FOSSIL: 5000, COAL_SHARE: 0.6, CO2_0: 280,
   ORE_MIN: 0.5, ORE_REF: [0.0623, 0.264, 0.0178],  // ore within reach, against the land's mean, where industry can start (a soft threshold); the default planet's mean arc, old-crust and placer weights over its land (X_CRUST's reference)
+  ORE_SIG: 0.5,                    // the ores' lognormal scatter about their settings' weight (1.2 before 2026-11-28: on today's Earth the settings alone place USGS's major deposits better, tools/earth/resources-score.mjs)
   J_PGC: 4e19,                     // J per Pg C of fossil carbon (~40 MJ per kg C)
   // The industrial economy (standard forms; Earth's values from memory)
   // TFP at Z_IND, ×e^{THETA_I} per unit of knowledge past it: industry's first places near ~5 sy a person
@@ -2006,18 +2007,20 @@ export class People {
   }
 
   // The seeded fossil carbon (a9, 2026-11-15): coal in the lowland basins (low and flat), oil on the
-  // shelves, each cell's share lognormal about its setting's weight (synthesis). Not by today's
+  // shelves, each cell's share lognormal about its setting's weight (synthesis); where the planet carries
+  // its own coal-bearing share (today's Earth's coalfields: src/engine/earth.js), that share by area. Not by today's
   // forests: coal is the peat of swamps long gone (Earth's richest the Carboniferous's, under
   // today's temperate north), so today's rainforests had held the most of it. Coal within reach of a land
   // cell is the resolvent of the coal over the land at τ 0.85 (a few cells). The economy draws on
   // the whole (one world market once industry spreads); the map says where industry can start.
   fossilMap() {
     const P = this.P, pl = this.planet, g = pl.grid, { nL, cells, E } = this, r = stream(pl.seed, 'people:fossil');
-    const coal = this.coal = new Float64Array(nL);
+    const coal = this.coal = new Float64Array(nL), given = pl.coal && pl.coal[cells[0]] >= 0;
     let cs = 0;
     for (let c = 0; c < nL; c++) {
       const i = cells[c], e = pl.elev[i];
-      if (e < 0.6) coal[c] = (0.6 - e) * Math.exp(-this.H.slope[c] / 0.005) * Math.exp(1.2 * r.normal());
+      if (given) coal[c] = pl.coal[i] * this.H.area[c];   // the planet's own coal-bearing share (today's Earth's)
+      else if (e < 0.6) coal[c] = (0.6 - e) * Math.exp(-this.H.slope[c] / 0.005) * Math.exp(1.2 * r.normal());
       cs += coal[c];
     }
     for (let c = 0; c < nL; c++) coal[c] *= P.FOSSIL * P.COAL_SHARE / cs;
@@ -2029,8 +2032,9 @@ export class People {
     }
   }
 
-  // The ores (synthesis on standard associations, from memory): porphyry metals over arcs, iron
-  // in old continental crust (the cratons' banded iron), placers where rivers cut relief. Each
+  // The ores (synthesis on standard associations, from memory): porphyry metals over arcs (the arcs within
+  // ARC_REACH, src/engine/peoplelink.js), iron in old continental crust (the cratons' banded iron), placers
+  // where rivers cut relief. Each
   // setting is taken against its mean over the land, the three weighted alike, and each cell's
   // share is lognormal about its weight, as the coal's. Ore within reach is its resolvent, as the
   // coal's: industry starts where coal and ore meet (Coalbrookdale's), and the world's rich ores
@@ -2056,7 +2060,7 @@ export class People {
     for (let c = 0; c < nL; c++) {
       let w = 0;
       for (let k = 0; k < 3; k++) if (mean[k] > 0) w += parts[k][c] / (mean[k] / A) / 3;
-      dens[c] = w * Math.exp(1.2 * r.normal() - 0.72);   // the lognormal's mean is 1
+      dens[c] = w * Math.exp(P.ORE_SIG * r.normal() - P.ORE_SIG * P.ORE_SIG / 2);   // the lognormal's mean is 1
       s += H.area[c] * dens[c];
     }
     // Richness: each setting's mean over the land against the default planet's, averaged.

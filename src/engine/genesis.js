@@ -351,8 +351,11 @@ export function hangSlabs(tec, length = 0.07, steady = false) {
       if (!(closing > 0.002) || closing < PARAMS.SLAB_CLOSING * Math.hypot(dx, dy, dz)) continue;
       if (tec.buoyancyAt(i) >= tec.buoyancyAt(j)) continue;   // i sinks only if it's the denser side
       if (cont && tec.phi[j] < CONTINENTAL) continue;   // a continent sinks only against another
-      // With `steady`, each slab as long as its closing keeps it (the step's memory: closing × SLAB_TAU), at most `length`.
+      // With `steady`, each slab as long as its closing keeps it (the step's memory: closing × SLAB_TAU), at most `length`,
+      // and where ocean sinks, the arc on the plate above as its consumption keeps it (plates.js counts a cell's worth
+      // consumed, decaying over ARC_TAU: ARC_TAU × closing / the cell's length), so today's Earth opens with its arcs.
       tec.slab[i] = steady ? Math.min(length, closing * PARAMS.SLAB_TAU) : length;
+      if (steady && !cont) tec.arc[j] = Math.max(tec.arc[j], PARAMS.ARC_TAU * closing / Math.sqrt(4 * Math.PI / n));
       tec.slabPlate[i] = a; tec.slabAge[i] = cont ? contSlabAge() : -tf[i];
       tec.slabDir[3 * i] = nx; tec.slabDir[3 * i + 1] = ny; tec.slabDir[3 * i + 2] = nz;
       break;
