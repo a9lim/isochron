@@ -3377,7 +3377,7 @@ export class People {
       // there costs with its ore's freight, against the world's: where factories go.
       if (M && om[m] > 0) { const q = M.out.q[m]; vf[m] = M.out.sKL[m] * energyCES(q, P.SIGMA_E, E.wE ?? P.W_E) / (1 + P.S_ORE * (1 / psi - 1)); vb += vf[m] * om[m]; vw += om[m]; } else vf[m] = -1;
     }
-    for (let m = 0; m < nm; m++) vf[m] = vf[m] < 0 || !(vb > 0) ? 1 : Math.pow(vf[m] * vw / vb, 1 / (1 - a));
+    for (let m = 0; m < nm; m++) vf[m] = vf[m] < 0 || !(vb > 0) ? 1 : Math.pow(Math.max(1e-6, vf[m] * vw / vb), 1 / (1 - a));   // (at least a millionth of the mean's: a market with next to no energy had its weight underflow, and ∞ × 0)
     // The factory's claim: capital's share of a place's income is all but labour's, (1 − α)(1 − its machines'
     // share of the work) of the bundle's share, so it falls where energy is plentiful and rises where it's
     // dear (capital and energy complements, σ_E < 1; the power plants' owners capital too).
@@ -3469,13 +3469,13 @@ export class People {
       }
       const fr = Math.max(0, 1 - held);
       if (Wk[L] > 0) { v += Sk[L] * fr / Wk[L]; bw += fr * fW[L]; bl += fr * fL[L]; bg += fr * fG[L]; bf += fr * fF[L]; }
-      inv[c] = v * gw[c] / St; si += inv[c];
+      inv[c] = gw[c] > 1e-280 ? v * gw[c] / St : 0; si += inv[c];
       // The land's works built here (`stocks` takes them as labour, sy a year), its railways, and its factories by where capital earns.
       lc[c] = dt > 0 ? bw * gW[c] / dt : 0;
-      const K1 = (wi.L[c] + wi.F[c] + G[c]) * eF, I = bl * gL[c] + bg * gG[c] + bf * gw[c];
+      const bfw = gw[c] > 1e-280 ? bf * gw[c] : 0, K1 = (wi.L[c] + wi.F[c] + G[c]) * eF, I = bl * gL[c] + bg * gG[c] + bfw;
       wi.L[c] = wi.L[c] * eF + bl * gL[c];
       G[c] = G[c] * eF + bg * gG[c];
-      wi.F[c] = wi.F[c] * eF + bf * gw[c];
+      wi.F[c] = wi.F[c] * eF + bfw;
       // The share built past its own saving (its part of the world's building by its saving), the drain's.
       if (K1 + I > 0) { const own = held > 0 ? bF * (P.S_CAP * kc[c] + P.S_WAGE * (1 - kc[c])) * goods[c] / St : I; fo[c] = Math.min(1, (fo[c] * K1 + Math.max(0, I - own)) / (K1 + I)); }
     }
