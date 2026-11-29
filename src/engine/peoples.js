@@ -14,7 +14,18 @@
 //               apart as E d² = 4σ²t on the torus (until it wraps): a language apart (d 1) in ~1.25
 //               kyr (Romance's), a family (d ~2.3) in ~6.5 kyr (Bantu's, Austronesian's; from
 //               memory); and a founder's kick (ID_KICK a dimension) where migrants settle an empty
-//               place, so expansions split as they go (a serial founder effect).
+//               place, so expansions split as they go (a serial founder effect). A language changes
+//               as a community, its innovations spreading through it, so the drift is a field over
+//               the land, not each place's alone: ID_WHITE of σ² each way's own in each place, the
+//               rest white noise on the grid's levels ID_OCT0 to ID_OCT1 (~7,200, 3,600 and 1,800 km),
+//               each interpolated to the places, held to unit variance and given an equal share, a
+//               place's ways alike (its language's areal change). Places near each other drift
+//               together and far ones apart; a people drifts whole at σ², where each place's own walk
+//               had held a people of n places to σ²/n, so with contact strong enough to keep
+//               neighbours alike, peoples froze and their way's customs drew the world to one point,
+//               and with it weak enough to spread them, neighbours drifted a language apart
+//               (synthesis). Finer octaves had left neighbours a 2,000-year step's kick apart in the
+//               foragers' era, and peoples a few hundred km across.
 //   contact     each point is pulled toward the points its people meet, at R_CONT a year × g(d), g =
 //               G_FLOOR + (1 − G_FLOOR)/(1 + (d/D_CONT)²): dialects level fast, unlike peoples
 //               converge slowly (a Sprachbund) and never not at all, so neighbours settle a dialect
@@ -65,6 +76,8 @@
 // of peoples (`count`: Leinster and Cobbold's similarity-sensitive Hill number of order 2, 2012, from
 // memory).
 import { stream } from '../rng.js';
+import { buildGrid } from '../grid/icosphere.js';
+import { parents } from '../grid/transfer.js';
 
 export const WAYS = 5, CITY = 4;
 const KPOL = 3;   // the polities a place keeps (src/engine/polities.js, KP; not imported, which would be circular)
@@ -183,6 +196,35 @@ export class Peoples {
   /** Whether migrants into c are carried: always into a cell with no one, else past ID_EPS of its people. */
   carries(c, q) { return q > this.pp.P.ID_EPS * this.T[c] || !(this.T[c] > 0); }
 
+  /**
+   * The drift's octaves (built once): for each level from ID_OCT0 to ID_OCT1 (below the people's), each
+   * place's weights on that level's cells (prolongation's, chained: linear within each coarse triangle),
+   * held to Σw² = 1 so each octave has unit variance everywhere, and the cells under the land renumbered
+   * densely (`need`). Null without a grid (a stand-in's), where the drift is each place's own.
+   */
+  octaves() {
+    if (this.oct !== undefined) return this.oct;
+    const pp = this.pp, g = pp.planet && pp.planet.grid, lo = pp.P.ID_OCT0;
+    if (!g || !pp.cells || !(g.level > lo)) return (this.oct = null);
+    const nL = pp.nL, rows = Array.from({ length: nL }, (_, c) => new Map([[pp.cells[c], 1]])), L = [];
+    let fine = g;
+    for (let l = g.level - 1; l >= lo; l--) {
+      const coarse = buildGrid(l), nc = coarse.n, par = parents(fine, nc), off = new Int32Array(nL + 1), idx = [], w = [], dense = new Map();
+      for (let c = 0; c < nL; c++) {
+        const m = new Map(), add = (j, v) => m.set(j, (m.get(j) || 0) + v);
+        for (const [j, v] of rows[c]) if (j < nc) add(j, v); else { add(par[2 * (j - nc)], v / 2); add(par[2 * (j - nc) + 1], v / 2); }
+        rows[c] = m;
+        let q = 0;
+        for (const v of m.values()) q += v * v;
+        for (const [j, v] of m) { if (!dense.has(j)) dense.set(j, dense.size); idx.push(dense.get(j)); w.push(v / Math.sqrt(q)); }
+        off[c + 1] = idx.length;
+      }
+      if (l <= pp.P.ID_OCT1) L.push({ level: l, need: dense.size, off, idx: Int32Array.from(idx), w: Float64Array.from(w), eta: new Float64Array(2 * dense.size) });
+      fine = coarse;
+    }
+    return (this.oct = L.length ? L : null);
+  }
+
   /** Identity's contact length at learning z (km): ID_L0, then e-fold per Z_IDL past Z_ID0, to ID_LMAX. */
   idL(z) { const P = this.pp.P, x = P.ID_L0 * Math.exp(Math.min(Math.max(0, z - P.Z_ID0) / P.Z_IDL, 60)); return x / Math.pow(1 + Math.pow(x / P.ID_LMAX, 4), 0.25); }
 
@@ -259,6 +301,19 @@ export class Peoples {
     // σ²(1 − e^{−2r dt})/2r a dimension, σ² dt unpulled; added whole after the pull, a 500-year step's
     // walk had left neighbours a step's kick apart however strongly they were held).
     const Xn = this.Xn, dx = pp.dx || 120, Dc = P.D_CONT, g0 = P.G_FLOOR, zl = pp.zl, xw = P.X_WAY, rng = this.rng, pol = P.R_STATE > 0 ? pp.pol : null;
+    // The drift's octaves: white noise on each coarse level's cells under the land, summed at each place (unit
+    // variance a dimension), the place's ways alike: its language's areal change.
+    const oct = this.octaves(), fw = oct ? P.ID_WHITE : 1, K = oct ? (this.K || (this.K = new Float64Array(2 * nL))) : null;
+    if (oct) {
+      for (const o of oct) { const e = o.eta; for (let j = 0; j < e.length; j++) e[j] = rng.normal(); }
+      const f = 1 / Math.sqrt(oct.length);
+      for (let c = 0; c < nL; c++) {
+        if (!(N[c] > 0)) continue;
+        let u = 0, v = 0;
+        for (const o of oct) { const e = o.eta, nd = o.need; for (let t = o.off[c]; t < o.off[c + 1]; t++) { const j = o.idx[t], q = o.w[t]; u += q * e[j]; v += q * e[nd + j]; } }
+        K[2 * c] = f * u; K[2 * c + 1] = f * v;
+      }
+    }
     for (let c = 0; c < nL; c++) {
       if (!(N[c] > 0)) continue;
       const o = c * WAYS, l = this.idL(zl[c]), kap = 1 - Math.exp(-(l / dx) * (l / dx)), gam = P.R_MEDIA * (1 - Math.exp(-(l / P.L_WORLD) * (l / P.L_WORLD)));
@@ -312,8 +367,13 @@ export class Peoples {
           ox = kk * (P.R_CONT * tx + (ra > 0 ? ra * wrap(att[2 * k] - xa, S) : 0) + gam * mx + sx) / rt;
           oy = kk * (P.R_CONT * ty + (ra > 0 ? ra * wrap(att[2 * k + 1] - ya, S) : 0) + gam * my + sy) / rt;
         }
-        const z = 2 * rt * dt, sd = Math.sqrt(P.ID_SIG2 * (z > 1e-6 ? (1 - Math.exp(-z)) / (2 * rt) : dt));
-        Xn[2 * a] = xa + ox + sd * rng.normal(); Xn[2 * a + 1] = ya + oy + sd * rng.normal();
+        // Drift, an Ornstein–Uhlenbeck step's variance σ²(1 − e^{−2r dt})/2r: each way's own share under the
+        // whole pull; the octaves' field under the pulls toward points that don't drift with it (the customs,
+        // the media, the states), since those it meets drift with it.
+        const ou = q => { const z = 2 * q * dt; return z > 1e-6 ? (1 - Math.exp(-z)) / (2 * q) : dt; };
+        const sd = fw > 0 ? Math.sqrt(fw * P.ID_SIG2 * ou(rt)) : 0, sf = K ? Math.sqrt((1 - fw) * P.ID_SIG2 * ou(ra + gam + rs)) : 0;
+        Xn[2 * a] = xa + ox + (sd > 0 ? sd * rng.normal() : 0) + (K ? sf * K[2 * c] : 0);
+        Xn[2 * a + 1] = ya + oy + (sd > 0 ? sd * rng.normal() : 0) + (K ? sf * K[2 * c + 1] : 0);
       }
     }
     // Each elite toward its commoners at a = 1/T_DYN + K_CULL ψ (its own taking their ways; stress's renewal from below)

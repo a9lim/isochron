@@ -181,7 +181,9 @@ export class Classes {
         const q = list[k], f = q.rev > 0 ? take[KP * c + j] / q.rev : 0;
         Eo += f * (q.O || 0); Po += f * (q.pos || 0);
         const sh = pol.d[c] > 0 ? pol.s[KP * c + j] / pol.d[c] : 0;
-        if (q.pos > 0 && q.O > q.pos) sfd += sh * Math.log(q.O / q.pos);
+        // (Positions held at least a millionth of the office: a state whose revenue had all but gone, its
+        // positions a denormal, overflowed the ratio, and the infinite stress made its places' cohesion NaN.)
+        if (q.pos > 0 && q.O > q.pos) sfd += sh * Math.log(q.O / Math.max(q.pos, 1e-6 * q.O));
       }
       this.eP[c] = E / n;
       const fam = this.fAcc[c] / tA;

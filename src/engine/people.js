@@ -466,7 +466,7 @@ export const PEOPLE = {
   D_OASIS: 5,
   // Industry: where it starts and how it spreads
   IND_PACE: 60,                    // industry's spread by contact keeps knowledge's pace only to this many times its own (the works, capital and skills a place builds: industrialization reached the world's regions over two centuries, not one; from memory)
-  B_IND: 0.25, L_IND: 0.5, Q_IND: 5,   // industry's spread and its techniques' copying across a border × B_IND + (1 − B_IND) s^Q_IND, s the holders two places share (a contested march shares ~⅓ and is no market), between unlike peoples × (1 − L_IND (1 − likeness^Q_IND)) (`apart`; synthesis): Q_IND 1 let a border's march pass industry at ~⅓, and the Old World industrialized within a century; 0.02 and 0.9 on the tighter torus, where few borders parted unlike peoples, took the industrial era's spread to a third once the peoples spread over it
+  B_IND: 0.1, L_IND: 0.7, Q_IND: 5,   // industry's spread and its techniques' copying across a border × B_IND + (1 − B_IND) s^Q_IND, s the holders two places share (a contested march shares ~⅓ and is no market), between unlike peoples × (1 − L_IND (1 − likeness^Q_IND)) (`apart`; synthesis): Q_IND 1 let a border's march pass industry at ~⅓, and the Old World industrialized within a century; 0.02 and 0.9 on the tighter torus, where few borders parted unlike peoples, took the industrial era's spread to a third once the peoples spread over it as a mosaic; 0.25 and 0.5 for the mosaic put the world 96% industrial by 2000 once peoples were whole again (the drift a field), at incomes ~1.4× history's
   // Schooling opens the way (synthesis on Abramovitz's social capability and the post-1950 catch-up,
   // from memory): where a place's learning passes Z_ABS (over W_ABS), industry and its techniques reach
   // it whatever border or people lies between (`apart`): the agrarian world industrialized as its
@@ -552,7 +552,7 @@ export const PEOPLE = {
   AER: 0.11, Z_SCRUB: 2,                            // sulfate's forcing, W/m² per Pg C/yr of coal (~−1.1 at 10, from memory), scrubbed e-fold per Z_SCRUB
   // AI (speculation): capability from effective compute, labour from compute, bodies from robots
   ALG: 0.8,                                        // AI's efficiency: algorithms' share, on learning (research-weighted, `za`), against hardware's on production (log ratio of algorithms' ~3×/yr to FLOP per dollar's ~1.35×/yr, Epoch, from memory; a9, batch 1c): AI needs science first, its chips second
-  Z_AI: 9.81, B_MAX: 1, SIGMA: 0.5,                 // knowledge where AI's efficiencies are referenced: the dial (the singularity) comes ~28 yr after the world's people pass 6 billion, as late 2027 is after 1999 (a9; at 10.35, ~43 yr after; 9.88 with batch 4.5's leader's run, 9.81 again with the peoples spread over the torus), early takeoff ~5 yr before it at ~26 sy a person (Earth's ~20–25); the automatable share's most; the tasks' elasticity
+  Z_AI: 9.84, B_MAX: 1, SIGMA: 0.5,                 // knowledge where AI's efficiencies are referenced: the dial (the singularity) comes ~28 yr after the world's people pass 6 billion, as late 2027 is after 1999 (a9; at 10.35, ~43 yr after; 9.88 with batch 4.5's leader's run, 9.81 with the peoples a mosaic over the torus, 9.84 with them whole), early takeoff ~5 yr before it at ~26 sy a person (Earth's ~20–25); the automatable share's most; the tasks' elasticity
   X20: 8.08, THETA_C: 40, FLOP_GAP: 4,              // log₁₀ effective compute (sy of compute × e^{θ_C (z − Z_AI)}) where 20% of cognitive tasks automate; ~98% FLOP_GAP orders on (Davidson's FLOP gap, from memory). θ_C: AI's efficiency (algorithms and hardware) is its own fast field, so effective compute grows ~10×/yr at early takeoff (frontier training compute ~4–5×/yr and algorithms ~3×/yr, Epoch, from memory) where general TFP grows a few %/yr. (8.7 with S_IT at 5%: lowered by S_IT's log ratio, so the timeline holds.)
   GAP_P: 1.5, PHI: 0.5, SIGMA_G: 0.5,               // physical tasks need GAP_P orders more (Moravec, speculation); their share of production's tasks (~half, from memory); cognitive against physical, elasticity
   // Ordinary computing's share of investment past energy (compute exists before AI pays): Earth's
@@ -622,10 +622,12 @@ export const PEOPLE = {
   U_SPEND: 0.5, U_IND: 0.8,        // Cantillon's cities (batch 3f): the share of the land elites' take, rent and tax alike, spent in the towns, so a farming place's urban share is U_SPEND × its take (src/engine/classes.js `take`; agrarian empires' cities ~5–10%; 0.2 drew 2.8% of the people into cities at 1 CE, the mean take of the fields' food ~0.14), toward U_IND where industry is whole (rich countries now ~80%); both from memory
   // Peoples (src/engine/peoples.js, docs/MODEL.md; synthesis, the values speculation): identity's torus (TOR
   // around: a language apart is 1, a family ~2.3); its drift (σ² a dimension a year: a language apart in ~1.25 kyr
-  // parted, Romance's, from memory) and a founder's kick (a dimension) where migrants settle an empty place;
-  // contact's rate at no distance (a dialect levels in about four centuries), the distance that halves it, its floor
-  // (unlike peoples still borrow and intermarry; at a century and 0.05 the world's peoples held within about a
-  // quarter of the torus, a9: most of it visited, and the empires' unlike subjects were few), and its share between two ways of life (whole with the cities);
+  // parted, Romance's, from memory), its share each way's own in a place and its octaves' grid levels (~7,200 to
+  // 1,800 km: each place's own walk had held the world in a quarter of the torus at contact 0.01, a9: most of it
+  // visited, and at 0.0025 left neighbours a language apart, a9: splotchy), and a founder's kick (a dimension) where
+  // migrants settle an empty place; contact's rate at no distance (a dialect levels in about fifty years), the distance
+  // that halves it, its floor (unlike peoples still borrow and intermarry), and its share between two ways of life
+  // (whole with the cities);
   // the conformist mixing's scale (near peoples average, far ones shift to the larger); the share of the way to a new
   // way of life's customs its takers take, and every point's drift toward its way's (~100 kyr: weak, a9; at ~10 kyr it held
   // the foragers' world within a unit of their point, ≈2 peoples);
@@ -637,7 +639,7 @@ export const PEOPLE = {
   // to none, once learning is written: past Z_ID0); a common language's lift in trade's kernel (CL_TRADE: ×1.5
   // between peoples alike against strangers; gravity models find ~1.4–2, from memory); migrants carried past ID_EPS
   // of where they go a substep; peoples counted alike within D_HILL; identity stepped every DT_ID years at least.
-  TOR: 8, ID_SIG2: 2e-4, ID_KICK: 0.05, R_CONT: 0.0025, D_CONT: 0.5, G_FLOOR: 0.02, X_WAY: 0.05, D_MIX: 0.3, F_CONV: 0.25, R_ATT: 1e-5,
+  TOR: 8, ID_SIG2: 2e-4, ID_WHITE: 0.1, ID_OCT0: 0, ID_OCT1: 2, ID_KICK: 0.05, R_CONT: 0.02, D_CONT: 0.5, G_FLOOR: 0.02, X_WAY: 0.05, D_MIX: 0.3, F_CONV: 0.25, R_ATT: 1e-5,
   ID_L0: 100, Z_ID0: 4, Z_IDL: 1, ID_LMAX: 2e4, R_MEDIA: 0.02, L_WORLD: 1e4, DT_ID: 10,
   D_SIM: 2, ID_COPY: 1, CL_TRADE: 0.5, ID_EPS: 1e-2, D_HILL: 0.5,
   // States (batch 2a; src/engine/polities.js, docs/MODEL.md; synthesis, the values speculation; tuned to

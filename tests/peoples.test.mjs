@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Peoples, WAYS, wrap } from '../src/engine/peoples.js';
 import { PEOPLE } from '../src/engine/people.js';
+import { buildGrid } from '../src/grid/icosphere.js';
 
 const S = PEOPLE.TOR;
 
@@ -34,6 +35,39 @@ test('two peoples parted drift apart as E d² = 4σ²t', () => {
   }
   const got = sum / trials, want = 4 * sig2 * T;
   assert.ok(Math.abs(got / want - 1) < 0.1);
+});
+
+test('the drift is a field: each place drifts at σ², neighbours together, antipodes apart', () => {
+  // A level-4 grid all land, no place meeting another (no contact) and the customs off: the octaves' field alone,
+  // each place's displacement over T years. Each place's variance is σ²T a dimension wherever it sits in the coarse
+  // triangles (the octaves held to unit variance); antipodes drift independently (gap 2σ²T); neighbours share all
+  // but the own share and the finest octave's difference.
+  const g = buildGrid(4), n = g.n, T = 1000, sig2 = PEOPLE.ID_SIG2, trials = 12;
+  const off = new Int32Array(n + 1), E = { off, nb: new Int32Array(0), hop: new Uint8Array(0), slope: new Float64Array(0), km: new Float64Array(0) };
+  const anti = Int32Array.from({ length: n }, (_, c) => { let b = 0, best = Infinity; for (let d = 0; d < n; d++) { const v = g.pos[3 * c] * g.pos[3 * d] + g.pos[3 * c + 1] * g.pos[3 * d + 1] + g.pos[3 * c + 2] * g.pos[3 * d + 2]; if (v < best) { best = v; b = d; } } return b; });
+  let own = 0, onNode = 0, kNode = 0, offNode = 0, kOff = 0, nb = 0, kNb = 0, ap = 0;
+  for (let k = 0; k < trials; k++) {
+    const P = { ...PEOPLE, R_ATT: 0, R_STATE: 0, ID_OCT0: 1, ID_OCT1: 3 };
+    const pp = { nL: n, Ntot: new Float64Array(n).fill(1000), E, P, planet: { seed: `field-${k}`, grid: g }, cells: Int32Array.from({ length: n }, (_, c) => c), wol: new Float32Array(5 * n).map((_, i) => (i % 5 ? 0 : 1)), cityShare: null, zl: new Float64Array(n), dx: 480, H: {} };
+    const ids = pp.ids = new Peoples(pp);
+    ids.seed(Array.from({ length: n }, (_, c) => c));
+    for (let t = 0; t < T; t += 100) ids.step(100);
+    const D = c => [wrap(ids.X[2 * c * WAYS] - ids.att[0], S), wrap(ids.X[2 * c * WAYS + 1] - ids.att[1], S)];
+    for (let c = 0; c < n; c++) {
+      const [x, y] = D(c), v = (x * x + y * y) / 2;
+      own += v;
+      if (c < 642) { onNode += v; kNode++; } else { offNode += v; kOff++; }   // level 3's nodes, and the rest
+      const [ax, ay] = D(anti[c]);
+      ap += ((x - ax) ** 2 + (y - ay) ** 2) / 2;
+      for (let t = g.nbrOff[c]; t < g.nbrOff[c + 1]; t++) { const [bx, by] = D(g.nbr[t]); nb += ((x - bx) ** 2 + (y - by) ** 2) / 2; kNb++; }
+    }
+  }
+  const want = sig2 * T;
+  own /= trials * n; ap /= trials * n; nb /= kNb;
+  assert.ok(Math.abs(own / want - 1) < 0.1, `each place's variance ${(own / want).toFixed(3)} σ²T`);
+  assert.ok(Math.abs(onNode / kNode / (offNode / kOff) - 1) < 0.1, `on the coarse nodes and between ${(onNode / kNode / (offNode / kOff)).toFixed(3)}`);
+  assert.ok(Math.abs(ap / (2 * want) - 1) < 0.15, `antipodes' gap ${(ap / want).toFixed(3)} σ²T`);
+  assert.ok(nb < 0.5 * ap, `neighbours' gap ${(nb / want).toFixed(3)} σ²T against antipodes' ${(ap / want).toFixed(3)}`);
 });
 
 test("a way's customs hold its people within σ²/2r a dimension of them", () => {
