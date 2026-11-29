@@ -209,6 +209,25 @@ test("AI by polity: the world's compute split between two polities trains models
   assert.ok(wr.Ap > 0 && Math.abs(gr.Ap / wr.Ap - 1) < 1e-9, `the first robots work: ${gr.Ap} against ${wr.Ap}`);
 });
 
+test("AI by polity: a group's algorithms are held where its labs stand, so poorer land taken doesn't lower them, and they leak toward the leader's", () => {
+  // Two alike polities, a lab each; the first's researchers learned more, so it leads. It then takes a populous
+  // place of little learning: its researchers' mean falls far, its algorithms (and so its AI's work, e-fold per
+  // 1/θ_AI) mustn't. The rival's move toward the leader's by the leak, 1 − e^{−R_LEAK dt} between alike peoples.
+  const P = { ...PEOPLE }, nL = 3, z = 9.9, dt = 0.1;
+  const id = Int32Array.of(0, -1, -1, 1, -1, -1, -1, -1, -1), s = Float64Array.of(1, 0, 0, 1, 0, 0, 0, 0, 0);
+  const pp = { P, nL, t: 0, Ntot: Float64Array.of(1e6, 1e6, 1e8), zl: Float64Array.of(10, 9.8, 7), sR: Float64Array.of(1, 1, 1),
+    wi: { D: Float64Array.of(1, 1, 0), B: new Float64Array(nL) }, pol: { id, s, list: [{ X: [0, 0], G: 1 }, { X: [0, 0], G: 1 }] } };
+  const E = { Kc: 1e9, Kq: 1e9, za: z }, raw = zl => P.ALG * zl + (1 - P.ALG) * z;
+  const G1 = People.prototype.aiGroups.call(pp, E, z, dt), g0 = G1.gOf[0], g1 = G1.gOf[1], za0 = G1.za[g0];
+  assert.ok(Math.abs(za0 - raw(10)) < 1e-12, `the leader's own: ${za0}`);
+  const lf = 1 - Math.exp(-P.R_LEAK * dt);
+  assert.ok(Math.abs(G1.za[g1] - (raw(9.8) + lf * (za0 - raw(9.8)))) < 1e-12, `the rival's leaked: ${G1.za[g1]}`);
+  People.prototype.aiAfter.call(pp, G1);
+  id[6] = 0; s[6] = 1; pp.t += dt;
+  const G2 = People.prototype.aiGroups.call(pp, E, z, dt);
+  assert.ok(G2.za[G2.gOf[0]] >= za0 - 1e-12, `after taking poorer land: ${G2.za[G2.gOf[0]]} against ${za0} (its researchers' mean alone ${raw((1e6 * 10 + 1e8 * 7) / 1.01e8)})`);
+});
+
 test('fossil carbon is kept: burned is what the stock lost', () => {
   const P = { ...PEOPLE, FOSSIL: 50 }, E = newEconomy(P);
   E.on = true; E.Kf = 1e8; E.Ke[0] = 1e9;

@@ -148,11 +148,12 @@ function riverW(river, k, month) {
   if (!A || !A.length) return q;
   const n = river.W.length, j = n > 1 ? Math.round(k / (n - 1) * (A.length - 1)) : 0, x = q * (1 + month.aw * (A[j] - 1));
   // A factor that isn't a number (seen on the page, intermittently, source not yet found) draws the month's
-  // climatology: a NaN width had thrown, and the overlay's rivers, routes and capitals went undrawn that frame.
-  return Number.isFinite(x) ? x : q;
+  // climatology, or the year's where that isn't one either: a NaN width had thrown, and the overlay's rivers,
+  // routes and capitals went undrawn that frame.
+  return Number.isFinite(x) ? x : Number.isFinite(q) ? q : Number.isFinite(river.W[k]) ? river.W[k] : 0;
 }
 
-const riverBucket = w => Math.min(RIVER_BUCKETS - 1, Math.floor(Math.log10(Math.max(1, w / RIVER_MIN)) * 2.2));
+const riverBucket = w => { const b = Math.floor(Math.log10(Math.max(1, w / RIVER_MIN)) * 2.2); return b > 0 ? Math.min(RIVER_BUCKETS - 1, b) : 0; };   // a width that isn't a number the thinnest
 
 /**
  * The drawn lakes' field (km, signed: water above zero; src/render/surface.js, lakeFields) at

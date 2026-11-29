@@ -340,7 +340,7 @@ export const PEOPLE = {
   // incomes near subsistence). Once industry is somewhere, where learning passes Z_MOD (over W_MOD)
   // medicine's reach adds U_MED to its income's, and the fields take industry's lift as an
   // industrial place's do (`modern`).
-  Z_MOD: 7.45, W_MOD: 0.25, U_MED: 1.4, Z_MEDF: 7.9, W_MEDF: 0.3,   // … and they wait on the frontier: medicine and fertilizer reach past industry's places only as the world's best production passes Z_MEDF (sanitation and vaccination, then antibiotics, DDT and vaccines, the Haber–Bosch plants and the high-yielding varieties: the poor world's mortality fell mostly after 1945, Preston's curve shifting, from memory; the recalibration: by learning alone the boom came 1913–50, 3.3 B people in 1950 against 2.52; gated sharply at 1940's frontier, 1913's people ~20% short). Their reach then 16%, 65% and 91% of the people at 1913, 1950 and 1973
+  Z_MOD: 7.3, W_MOD: 0.25, U_MED: 1.4, Z_MEDF: 7.9, W_MEDF: 0.3,   // (Z_MOD 7.45 before the peoples spread over the torus and learning copied less between them, 2026-11-29) … and they wait on the frontier: medicine and fertilizer reach past industry's places only as the world's best production passes Z_MEDF (sanitation and vaccination, then antibiotics, DDT and vaccines, the Haber–Bosch plants and the high-yielding varieties: the poor world's mortality fell mostly after 1945, Preston's curve shifting, from memory; the recalibration: by learning alone the boom came 1913–50, 3.3 B people in 1950 against 2.52; gated sharply at 1940's frontier, 1913's people ~20% short). Their reach then 16%, 65% and 91% of the people at 1913, 1950 and 1973
   AGE: 0.0087, Y_AGE: 30,          // aging without a pyramid (the demography alone): crude deaths + AGE (1 − e^{−y_g/Y_AGE}), AGE = B_MIN − M_MIN D_LO so a rich population is at replacement as with one (young growing populations die little, aged ones more: Earth's crude rate ~0.75% now, ~1%+ ahead; from memory)
   D0: 4, D_Z: 0.35, D_MAX: 3000, H_SLOPE: 1.5,   // dispersal km²/yr, its rise per unit z, cap; relief's cost (km)
   D_IND: 1e4,                      // … and industry's (railways and steamships, a logistic about Z_IND: the American and Siberian frontiers moved ~30–50 km a year in the nineteenth century, from memory), on top, past D_MAX
@@ -466,7 +466,7 @@ export const PEOPLE = {
   D_OASIS: 5,
   // Industry: where it starts and how it spreads
   IND_PACE: 60,                    // industry's spread by contact keeps knowledge's pace only to this many times its own (the works, capital and skills a place builds: industrialization reached the world's regions over two centuries, not one; from memory)
-  B_IND: 0.02, L_IND: 0.9, Q_IND: 5,   // industry's spread and its techniques' copying across a border × B_IND + (1 − B_IND) s^Q_IND, s the holders two places share (a contested march shares ~⅓ and is no market), between unlike peoples × (1 − L_IND (1 − likeness^Q_IND)) (`apart`; synthesis): Q_IND 1 let a border's march pass industry at ~⅓, and the Old World industrialized within a century
+  B_IND: 0.25, L_IND: 0.5, Q_IND: 5,   // industry's spread and its techniques' copying across a border × B_IND + (1 − B_IND) s^Q_IND, s the holders two places share (a contested march shares ~⅓ and is no market), between unlike peoples × (1 − L_IND (1 − likeness^Q_IND)) (`apart`; synthesis): Q_IND 1 let a border's march pass industry at ~⅓, and the Old World industrialized within a century; 0.02 and 0.9 on the tighter torus, where few borders parted unlike peoples, took the industrial era's spread to a third once the peoples spread over it
   // Schooling opens the way (synthesis on Abramovitz's social capability and the post-1950 catch-up,
   // from memory): where a place's learning passes Z_ABS (over W_ABS), industry and its techniques reach
   // it whatever border or people lies between (`apart`): the agrarian world industrialized as its
@@ -526,12 +526,14 @@ export const PEOPLE = {
   // AI by polity (batch 4.5; speculation; a9: models are controlled as chips are): a polity runs the best model it
   // can get on the chips it holds. The K_AI polities holding the most compute are each a group, the rest one, the
   // stateless one (`aiGroups`). A group's capability is the better of its own training run (its compute at its
-  // researchers' learning) and the models held where its labs stand (`xF`, per cell, so conquest and secession
-  // carry them); its models move toward the leader's at R_LEAK a year × how alike its rulers are to the leader's
-  // (open models ~a year behind the frontier, from memory) × (1 − closure). By default the leader closes toward a
-  // rival by CL_MAX × its threat (balancing's φ of what it can field against the leader's) × its unlikeness ×
-  // (1 − e^{−margin/T_CL}), the margin its lead in years (a leader with something to keep).
-  K_AI: 12, R_LEAK: 1, CL_MAX: 0.9, T_CL: 1,
+  // algorithms) and the models held where its labs stand (`xF`, per cell, so conquest and secession carry them); its
+  // algorithms the better of its researchers' learning's and those its labs hold (`aF`: else a conquest of poorer
+  // land lowered them, and the leader's work, e-fold per 0.025 of the mean). Its models and algorithms move toward
+  // the leader's at R_LEAK a year × how alike its rulers are to the leader's (open models ~a year behind the
+  // frontier, from memory) × (1 − closure). By default the leader closes toward a rival by CL_MAX × its threat
+  // (balancing's φ of what it can field against the leader's) × its unlikeness × (1 − e^{−margin/T_CL}), the
+  // margin its lead in years at the frontier's pace over T_PACE (a leader with something to keep).
+  K_AI: 12, R_LEAK: 1, CL_MAX: 0.9, T_CL: 1, T_PACE: 1,
   DELTA_F: 0.04, DELTA_C: 0.25, DELTA_E: 0.04,      // wear: fixed capital (structures and equipment together, ~3–6%, from memory), compute, energy capital (/yr)
   E_SUB: 200, Z_EFF: 5.5, E_MIN_Y: 2,               // W per sy/yr of output at Z_IND (~100 at the takeoff, as Earth's ~19 TW over ~8 B × ~22 sy now), falling toward E_MIN_Y e-fold per Z_EFF
   SIGMA_E: 0.3, W_E: 0.07,                          // energy against the capital–labour bundle: elasticity (standard estimates ~0.1–0.6) and energy's cost share (~6–8% of world output); both from memory
@@ -550,7 +552,7 @@ export const PEOPLE = {
   AER: 0.11, Z_SCRUB: 2,                            // sulfate's forcing, W/m² per Pg C/yr of coal (~−1.1 at 10, from memory), scrubbed e-fold per Z_SCRUB
   // AI (speculation): capability from effective compute, labour from compute, bodies from robots
   ALG: 0.8,                                        // AI's efficiency: algorithms' share, on learning (research-weighted, `za`), against hardware's on production (log ratio of algorithms' ~3×/yr to FLOP per dollar's ~1.35×/yr, Epoch, from memory; a9, batch 1c): AI needs science first, its chips second
-  Z_AI: 9.88, B_MAX: 1, SIGMA: 0.5,                 // knowledge where AI's efficiencies are referenced: the dial (the singularity) comes ~28 yr after the world's people pass 6 billion, as late 2027 is after 1999 (a9; at 10.35, ~43 yr after; 9.81 → 9.88 with batch 4.5's leader's run, not the world's), early takeoff ~5 yr before it at ~26 sy a person (Earth's ~20–25); the automatable share's most; the tasks' elasticity
+  Z_AI: 9.81, B_MAX: 1, SIGMA: 0.5,                 // knowledge where AI's efficiencies are referenced: the dial (the singularity) comes ~28 yr after the world's people pass 6 billion, as late 2027 is after 1999 (a9; at 10.35, ~43 yr after; 9.88 with batch 4.5's leader's run, 9.81 again with the peoples spread over the torus), early takeoff ~5 yr before it at ~26 sy a person (Earth's ~20–25); the automatable share's most; the tasks' elasticity
   X20: 8.08, THETA_C: 40, FLOP_GAP: 4,              // log₁₀ effective compute (sy of compute × e^{θ_C (z − Z_AI)}) where 20% of cognitive tasks automate; ~98% FLOP_GAP orders on (Davidson's FLOP gap, from memory). θ_C: AI's efficiency (algorithms and hardware) is its own fast field, so effective compute grows ~10×/yr at early takeoff (frontier training compute ~4–5×/yr and algorithms ~3×/yr, Epoch, from memory) where general TFP grows a few %/yr. (8.7 with S_IT at 5%: lowered by S_IT's log ratio, so the timeline holds.)
   GAP_P: 1.5, PHI: 0.5, SIGMA_G: 0.5,               // physical tasks need GAP_P orders more (Moravec, speculation); their share of production's tasks (~half, from memory); cognitive against physical, elasticity
   // Ordinary computing's share of investment past energy (compute exists before AI pays): Earth's
@@ -621,8 +623,9 @@ export const PEOPLE = {
   // Peoples (src/engine/peoples.js, docs/MODEL.md; synthesis, the values speculation): identity's torus (TOR
   // around: a language apart is 1, a family ~2.3); its drift (σ² a dimension a year: a language apart in ~1.25 kyr
   // parted, Romance's, from memory) and a founder's kick (a dimension) where migrants settle an empty place;
-  // contact's rate at no distance (a dialect levels in about a century), the distance that halves it, its floor
-  // (unlike peoples still borrow and intermarry), and its share between two ways of life (whole with the cities);
+  // contact's rate at no distance (a dialect levels in about four centuries), the distance that halves it, its floor
+  // (unlike peoples still borrow and intermarry; at a century and 0.05 the world's peoples held within about a
+  // quarter of the torus, a9: most of it visited, and the empires' unlike subjects were few), and its share between two ways of life (whole with the cities);
   // the conformist mixing's scale (near peoples average, far ones shift to the larger); the share of the way to a new
   // way of life's customs its takers take, and every point's drift toward its way's (~100 kyr: weak, a9; at ~10 kyr it held
   // the foragers' world within a unit of their point, ≈2 peoples);
@@ -634,7 +637,7 @@ export const PEOPLE = {
   // to none, once learning is written: past Z_ID0); a common language's lift in trade's kernel (CL_TRADE: ×1.5
   // between peoples alike against strangers; gravity models find ~1.4–2, from memory); migrants carried past ID_EPS
   // of where they go a substep; peoples counted alike within D_HILL; identity stepped every DT_ID years at least.
-  TOR: 8, ID_SIG2: 2e-4, ID_KICK: 0.05, R_CONT: 0.01, D_CONT: 0.5, G_FLOOR: 0.05, X_WAY: 0.05, D_MIX: 0.3, F_CONV: 0.25, R_ATT: 1e-5,
+  TOR: 8, ID_SIG2: 2e-4, ID_KICK: 0.05, R_CONT: 0.0025, D_CONT: 0.5, G_FLOOR: 0.02, X_WAY: 0.05, D_MIX: 0.3, F_CONV: 0.25, R_ATT: 1e-5,
   ID_L0: 100, Z_ID0: 4, Z_IDL: 1, ID_LMAX: 2e4, R_MEDIA: 0.02, L_WORLD: 1e4, DT_ID: 10,
   D_SIM: 2, ID_COPY: 1, CL_TRADE: 0.5, ID_EPS: 1e-2, D_HILL: 0.5,
   // States (batch 2a; src/engine/polities.js, docs/MODEL.md; synthesis, the values speculation; tuned to
@@ -3196,11 +3199,14 @@ export class People {
   aiGroups(E, z, dt) {
     const P = this.P, nL = this.nL, pol = this.pol, list = pol.list, KPL = KPOL, wi = this.wi, N = this.Ntot, zl = this.zl, sR = this.sR, id = pol.id, sh = pol.s;
     const L = list.length, xF = this.xF && this.xF.length === nL ? this.xF : (this.xF = new Float64Array(nL).fill(-Infinity));
-    const pk = this.aiPk && this.aiPk.D.length >= L + 1 ? this.aiPk : (this.aiPk = Object.fromEntries(['D', 'B', 'm', 'mz', 'xh'].map(k => [k, new Float64Array(2 * L + 64)])));
-    const { D, B, m, mz, xh } = pk;
-    D.fill(0); B.fill(0); m.fill(0); mz.fill(0); xh.fill(-Infinity);
+    const aF = this.aF && this.aF.length === nL ? this.aF : (this.aF = new Float64Array(nL).fill(-Infinity));
+    const pk = this.aiPk && this.aiPk.D.length >= L + 1 ? this.aiPk : (this.aiPk = Object.fromEntries(['D', 'B', 'm', 'mz', 'xh', 'ah'].map(k => [k, new Float64Array(2 * L + 64)])));
+    const { D, B, m, mz, xh, ah } = pk;
+    D.fill(0); B.fill(0); m.fill(0); mz.fill(0); xh.fill(-Infinity); ah.fill(-Infinity);
     let Dt = 0;
-    const acc = (k, w, d, b, mm, c, lab) => { D[k] += w * d; B[k] += w * b; m[k] += w * mm; mz[k] += w * mm * zl[c]; if (lab && w > 0) xh[k] = Math.max(xh[k], xF[c] + Math.log10(w)); };
+    // A lab's models (xF) and algorithms (aF) are its holders' by their shares (a share w of its compute is log₁₀ w
+    // of a model's and ln w/θ_AI of the algorithms' efficiency).
+    const acc = (k, w, d, b, mm, c, lab) => { D[k] += w * d; B[k] += w * b; m[k] += w * mm; mz[k] += w * mm * zl[c]; if (lab && w > 0) { xh[k] = Math.max(xh[k], xF[c] + Math.log10(w)); ah[k] = Math.max(ah[k], aF[c] + Math.log(w) / P.THETA_AI); } };
     for (let c = 0; c < nL; c++) {
       const d = wi.D[c], b = wi.B[c], mm = (sR ? sR[c] : 1) * N[c], lab = d > 0 || xF[c] > -Infinity;
       if (!(d > 0 || b > 0 || mm > 0)) continue;
@@ -3216,23 +3222,24 @@ export class People {
     order.sort((a, b) => D[b] - D[a]);
     const K = Math.min(P.K_AI, order.length), n = K + 2;
     let G = this.aiG;
-    if (!G || G.n !== n) G = this.aiG = { n, ...Object.fromEntries(['dc', 'rb', 'za', 'xH', 'Dg', 'Bg', 'own', 'cl', 'like'].map(k => [k, new Float64Array(n)])), top: new Int32Array(n), out: Object.fromEntries(['Ac', 'Ap', 'x', 'bc'].map(k => [k, new Float64Array(n)])) };
+    if (!G || G.n !== n) G = this.aiG = { n, ...Object.fromEntries(['dc', 'rb', 'za', 'xH', 'aH', 'Dg', 'Bg', 'own', 'cl', 'like'].map(k => [k, new Float64Array(n)])), top: new Int32Array(n), out: Object.fromEntries(['Ac', 'Ap', 'x', 'bc'].map(k => [k, new Float64Array(n)])) };
     const gOf = this.aiGof && this.aiGof.length >= L + 1 ? this.aiGof : (this.aiGof = new Int32Array(2 * L + 64));
     gOf.fill(K, 0, L); gOf[L] = K + 1;
     order.forEach((k, i) => { if (i < K) gOf[k] = i; });
     const mg = new Float64Array(n), mzg = new Float64Array(n);
-    G.Dg.fill(0); G.Bg.fill(0); G.xH.fill(-Infinity); G.top.fill(-1);
+    G.Dg.fill(0); G.Bg.fill(0); G.xH.fill(-Infinity); G.aH.fill(-Infinity); G.top.fill(-1);
     let Bt = 0;
     for (let k = 0; k <= L; k++) {
       const g = gOf[k];
       G.Dg[g] += D[k]; G.Bg[g] += B[k]; mg[g] += m[k]; mzg[g] += mz[k]; Bt += B[k];
       if (xh[k] > G.xH[g]) G.xH[g] = xh[k];
+      if (ah[k] > G.aH[g]) G.aH[g] = ah[k];
       if (k < L && (G.top[g] < 0 || D[k] > D[G.top[g]])) G.top[g] = k;
     }
     const Kt = E.Kc + E.Kq, zA = E.za || z;
     for (let g = 0; g < n; g++) {
       G.dc[g] = G.Dg[g] / Dt; G.rb[g] = Bt > 0 ? G.Bg[g] / Bt : G.dc[g];   // the first robots go where the compute is
-      G.za[g] = P.ALG * (mg[g] > 0 ? mzg[g] / mg[g] : zA) + (1 - P.ALG) * z;
+      G.za[g] = Math.max(P.ALG * (mg[g] > 0 ? mzg[g] / mg[g] : zA) + (1 - P.ALG) * z, G.aH[g]);   // its research's algorithms, or the better its labs hold
       G.own[g] = Math.max(capability(Kt * G.dc[g], G.za[g], P).x, G.xH[g]);   // the best it has: its own run, its models
     }
     // The leader, its margin in years (at the frontier's pace), and each group's models moved toward its by the leak.
@@ -3240,7 +3247,11 @@ export class People {
     for (let g = 1; g < n; g++) if (G.own[g] > G.own[lead]) lead = g;
     let second = -Infinity;
     for (let g = 0; g < n; g++) if (g !== lead && G.dc[g] > 0 && G.own[g] > second) second = G.own[g];
-    const R = this.race || (this.race = {}), F = G.own[lead], pace = R.F != null && this.t > R.t ? Math.max(1e-3, (F - R.F) / (this.t - R.t)) : 1;
+    // The frontier's pace (orders of capability a year), averaged over T_PACE: read a step at a time, a step whose
+    // leader ran on a model it held (its own run not yet past it) read none, and its margin the cap.
+    const R = this.race || (this.race = {}), F = G.own[lead];
+    if (R.F != null && this.t > R.t) { const r = (F - R.F) / (this.t - R.t); R.pace = R.pace == null ? r : R.pace + (r - R.pace) * (1 - Math.exp(-(this.t - R.t) / P.T_PACE)); }
+    const pace = Math.max(1e-3, R.pace ?? 1), zaL = G.za[lead];
     R.F = F; R.t = this.t;
     const margin = Number.isFinite(second) ? Math.min(100, (F - second) / pace) : 100, kl = G.top[lead], ql = kl >= 0 ? list[kl] : null;
     const S = P.TOR, Dsim = P.D_SIM, like = (a, b) => { if (!a || !b || !a.X || !b.X) return 0.5; const dx = wrap(a.X[0] - b.X[0], S), dy = wrap(a.X[1] - b.X[1], S); return 1 / (1 + (dx * dx + dy * dy) / (Dsim * Dsim)); };
@@ -3251,7 +3262,9 @@ export class People {
       const q = G.top[g] >= 0 ? list[G.top[g]] : null, lk = like(q, ql), x = q && ql && ql.G > 0 ? (q.G || 0) / ql.G : 0, thr = x * x / (1 + x * x);
       const cl = P.CL_MAX * thr * (1 - lk) * (1 - Math.exp(-margin / P.T_CL));
       G.cl[g] = cl; G.like[g] = lk;
-      G.xH[g] = G.own[g] + (1 - Math.exp(-P.R_LEAK * lk * (1 - cl) * dt)) * Math.max(0, F - G.own[g]);
+      const lf = 1 - Math.exp(-P.R_LEAK * lk * (1 - cl) * dt);   // models and algorithms leak alike
+      G.xH[g] = G.own[g] + lf * Math.max(0, F - G.own[g]);
+      G.za[g] += lf * Math.max(0, zaL - G.za[g]);
       if (G.dc[g] > 0 && (F - G.xH[g]) / pace < 1) near++;
       clw += G.dc[g] * cl; cls += G.dc[g];
     }
@@ -3274,11 +3287,12 @@ export class People {
       w[c] = 0;
       const d = wi.D[c], b = wi.B[c];
       if (!(d > 0 || b > 0)) continue;
-      let held = 0, xs = 0;
-      const one = (g, s1) => { xs += s1 * G.xH[g]; if (tot > 0) w[c] += s1 * ((G.Dg[g] > 0 ? o.Ac[g] * d / G.Dg[g] : 0) + (G.Bg[g] > 0 ? o.Ap[g] * b / G.Bg[g] : 0)) / tot; };
+      let held = 0, xs = 0, as = 0;
+      const one = (g, s1) => { xs += s1 * G.xH[g]; as += s1 * G.za[g]; if (tot > 0) w[c] += s1 * ((G.Dg[g] > 0 ? o.Ac[g] * d / G.Dg[g] : 0) + (G.Bg[g] > 0 ? o.Ap[g] * b / G.Bg[g] : 0)) / tot; };
       for (let j = 0; j < KPL; j++) { const k = id[KPL * c + j]; if (k < 0) break; held += sh[KPL * c + j]; one(gOf[k], sh[KPL * c + j]); }
       one(gOf[L], Math.max(0, 1 - held));
       if (d > 0 && Number.isFinite(xs)) xF[c] = Math.max(xF[c], xs);
+      if (d > 0 && Number.isFinite(as)) this.aF[c] = Math.max(this.aF[c], as);
     }
   }
 
