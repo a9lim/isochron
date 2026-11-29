@@ -140,7 +140,7 @@
 //             (soft-capped at F_SUN of absorbed sunlight), fusion and space solar, and compute (δ 25%/yr);
 //             investment to energy first, then among fixed capital, compute and robots by their marginal
 //             products, each part only as far as its return covers its cost (the step's share solved
-//             in-step); building needs materials, whose energy follows the grades down (Lasky's rule,
+//             in-step; fixed capital's at the places' efficient allocation, where new capital goes); building needs materials, whose energy follows the grades down (Lasky's rule,
 //             Skinner's barrier; from memory), or asteroids'. Energy by market (batch 4.5, the routes'
 //             markets, `markets`): its fossil plants run on fuel the steam layer brings, losing by the
 //             freight (`fuel`: an iceberg cost from the cheapest source), and on its neighbours'
@@ -298,7 +298,7 @@ export const PEOPLE = {
   SOD: 0.8,                        // the share of a cold grassland's arable land its sod keeps from the hoe and the wooden plough (by the cover's grass and the winter's cold: sod × logistic in −T_coldest/5 K)                    // a package suited s takes s/(s + S_HALF) × (1 + S_HALF) of the arable land (farmers grow a poor crop on the best land only)
   R_SEED0: 4, Z_R: 2,              // the harvest's yield on its seed at farming's start (pre-industrial grain ~4–10, from memory), ×e per Z_R of knowledge
   LIFT_MAX: 10,                    // industry's farming at most this many times the organic ceiling (modern grain against the organic economy's ~5–8×, irrigated and double-cropped more, from memory; the ceiling 400 at NPP_REF either way: at 4 × 40 the post-war boom had nowhere to grow, 2000's people 4.6 B)
-  E_AG: 200,                       // W of industrial energy a person fed past the organic ceiling takes (fertilizer, machines, transport; rough, from memory)
+  E_AG: 200,                       // W of industrial energy a person fed past the organic ceiling takes (fertilizer, machines, transport; rough, from memory), against the people industry and medicine reach
   T_HANDS: 200,                    // years a place's holdings take to resize to its people (`feed`'s x̄: the deserted villages after the Black Death, abandoned over a century and more; from memory, speculation)
   LAND_SH: 0.4,                    // land's share of the fields' output, the rest labour's (`feed`: the fields yield x^{1 − LAND_SH} of their capacity worked by x of their usual hands; the Malthusian models' Cobb–Douglas land share ~⅓–½, from memory; speculation): 1 is the land's alone, every field yielding its capacity however few work it
   CO2_FERT: 0.25,                  // crops' yield × (1 + β ln(CO₂/280)), VECODE's β
@@ -490,8 +490,8 @@ export const PEOPLE = {
   // a century on and its frontier ~10× that by the takeoff, ~1.5%/yr, as Maddison's (western Europe 4.9 sy
   // in 1870, the US 70 in 2000, at $400 1990 GK$ a sy; Maddison 2003); TFP at knowledge 10.35 as before the
   // regional economies (0.7 × e^{0.85 × 3.35}), × 0.875 in the recalibration (2000's income a person 15.6 sy,
-  // Maddison's 15); capital's share, workers' share
-  A_I0: 3.5, THETA_I: 0.33, ALPHA: 1 / 3, LFP: 0.5,
+  // Maddison's 15), ÷ ~0.87 for the places' sum (batch 4.5: 1870–1950's incomes Maddison's); capital's share, workers' share
+  A_I0: 4, THETA_I: 0.33, ALPHA: 1 / 3, LFP: 0.5,
   // Saving by class (batch 3f; classical, after Kaldor, from memory): S_CAP of capital's income saved and
   // S_WAGE of the rest, capital's the share α + (1 − α) × the machines' share of the work (AI's work earns
   // its owners), so the saving rate is 0.3 before AI and rises toward S_CAP as AI does the work (with fixed
@@ -536,7 +536,7 @@ export const PEOPLE = {
   E_SUB: 200, Z_EFF: 5.5, E_MIN_Y: 2,               // W per sy/yr of output at Z_IND (~100 at the takeoff, as Earth's ~19 TW over ~8 B × ~22 sy now), falling toward E_MIN_Y e-fold per Z_EFF
   SIGMA_E: 0.3, W_E: 0.07,                          // energy against the capital–labour bundle: elasticity (standard estimates ~0.1–0.6) and energy's cost share (~6–8% of world output); both from memory
   W_E0: 0.25, Z_HEAVY: 1,                           // heavy industry's share falls with knowledge (batch 4.5; speculation in form): energy's cost share W_E + (W_E0 − W_E) e^{−(z − Z_IND)/Z_HEAVY}, a quarter at industry's start (iron, steam and the chemicals), 12% by 1913's knowledge, toward today's; so early industry is drawn to cheap fuel and late industry footloose
-  R_EF0: 1000, R_ER0: 1500, R_EU0: 1000,            // W per sy of energy capital: fossil (full stock, × √ of what's left), renewables and fusion when mature (solar near parity with fossil at Earth's present, from memory)
+  R_EF0: 1250, R_ER0: 1500, R_EU0: 1000,            // W per sy of energy capital: fossil (full stock, × √ of what's left; 1,000 on fuel at the mine, ÷ the plants' ~0.8 yield on freighted fuel, batch 4.5), renewables and fusion when mature (solar near parity with fossil at Earth's present, from memory)
   Z_REN: 10.2, W_REN: 0.5, Z_FUS: 12.5, W_FUS: 0.5, // where renewables and fusion come of age: renewables near parity at the takeoff's start (Z_AI) but fossil carbon still a little the cheaper delivered energy, as on Earth now (a9), so renewables grow through the takeoff ahead of space (at 11.5 they came of age with it)
   MARGIN: 0.05, T_BUILD: 5, F_IE: 0.6,              // energy capacity's margin; years to close a shortfall; energy's most of investment
   // Building power takes physical work (a9: "humans also seem able to tile the earth in factories and solar panels before
@@ -550,7 +550,7 @@ export const PEOPLE = {
   AER: 0.11, Z_SCRUB: 2,                            // sulfate's forcing, W/m² per Pg C/yr of coal (~−1.1 at 10, from memory), scrubbed e-fold per Z_SCRUB
   // AI (speculation): capability from effective compute, labour from compute, bodies from robots
   ALG: 0.8,                                        // AI's efficiency: algorithms' share, on learning (research-weighted, `za`), against hardware's on production (log ratio of algorithms' ~3×/yr to FLOP per dollar's ~1.35×/yr, Epoch, from memory; a9, batch 1c): AI needs science first, its chips second
-  Z_AI: 9.81, B_MAX: 1, SIGMA: 0.5,                 // knowledge where AI's efficiencies are referenced: the dial (the singularity) comes ~28 yr after the world's people pass 6 billion, as late 2027 is after 1999 (a9; at 10.35, ~43 yr after), early takeoff ~5 yr before it at ~26 sy a person (Earth's ~20–25); the automatable share's most; the tasks' elasticity
+  Z_AI: 9.88, B_MAX: 1, SIGMA: 0.5,                 // knowledge where AI's efficiencies are referenced: the dial (the singularity) comes ~28 yr after the world's people pass 6 billion, as late 2027 is after 1999 (a9; at 10.35, ~43 yr after; 9.81 → 9.88 with batch 4.5's leader's run, not the world's), early takeoff ~5 yr before it at ~26 sy a person (Earth's ~20–25); the automatable share's most; the tasks' elasticity
   X20: 8.08, THETA_C: 40, FLOP_GAP: 4,              // log₁₀ effective compute (sy of compute × e^{θ_C (z − Z_AI)}) where 20% of cognitive tasks automate; ~98% FLOP_GAP orders on (Davidson's FLOP gap, from memory). θ_C: AI's efficiency (algorithms and hardware) is its own fast field, so effective compute grows ~10×/yr at early takeoff (frontier training compute ~4–5×/yr and algorithms ~3×/yr, Epoch, from memory) where general TFP grows a few %/yr. (8.7 with S_IT at 5%: lowered by S_IT's log ratio, so the timeline holds.)
   GAP_P: 1.5, PHI: 0.5, SIGMA_G: 0.5,               // physical tasks need GAP_P orders more (Moravec, speculation); their share of production's tasks (~half, from memory); cognitive against physical, elasticity
   // Ordinary computing's share of investment past energy (compute exists before AI pays): Earth's
@@ -1148,7 +1148,7 @@ const ONE = { n: 1, chi: Float64Array.of(1), pf: Float64Array.of(1), phi: Float6
  * market to clear: People.regional builds where it pays). Into M.out per market: Y, q, lam, sKL, Ef,
  * need, gap. One market reproduces the world's KLE CES exactly (homogeneous of degree one).
  */
-export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff = 0, Ecdr = 0, ending = null, sA = 0, capR: capR0 = null, capS: capS0 = null, keepF: keep = 1, heatB: heat0 = null, M = null, G = null }, dt, P) {
+export function industrialStep(E, { Lh, z, za = z, A: Aw = null, eff = 1, Efood = 0, Eoff = 0, Ecdr = 0, ending = null, sA = 0, capR: capR0 = null, capS: capS0 = null, keepF: keep = 1, heatB: heat0 = null, M = null, G = null }, dt, P) {
   const mk = M || ONE, nm = mk.n, chi = mk.chi, pf = mk.pf, phi = mk.phi, dc = mk.dc, rb = mk.rb, fd = mk.food, gam = mk.gam, wE = energyShare(z, P);
   if (!mk.out || mk.out.Y.length !== nm) mk.out = Object.fromEntries(['Y', 'q', 'lam', 'sKL', 'Ef', 'need', 'gap', 's2', 'take'].map(k => [k, new Float64Array(nm)]));
   const mo = mk.out;
@@ -1334,7 +1334,11 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff
     // energy's worth in output (compute W_C a unit, the robots W_R a worker-equivalent they do). (Paid
     // only once the fleet could all run, a robot's return jumped from nothing to the bottleneck's
     // worth as power came free, and a step's saving went to robots: below, at most what the ramp fields.)
-    const MPf = E.Kf > 0 ? sKL * P.ALPHA * Y / E.Kf : Infinity;
+    // Fixed capital's at the places' efficient allocation (`eff`, People.placeShares: new capital is sited
+    // where it earns most, so the next unit earns at least that, by Jensen's inequality): read at the
+    // average, a seed's factories in one place with industry's workers spread past it earned under
+    // their cost, nothing was built, and the first industry wore away (Earth's draw 2: TFP 0.2, a century).
+    const MPf = E.Kf > 0 ? sKL * P.ALPHA * Y * eff / E.Kf : Infinity;
     const MPc = YL > 0 && uc >= 1 ? Math.max(0, sKL * YL * Math.max(0, lab(E.Kc + hc, E.Kr, run, bmax).L - T.L) / hc - lamE * P.W_C) : 0;
     let wf = 1, wc = 0;
     if (MPf !== Infinity) { const a = MPf ** 4, b = MPc ** 4, t = a + b; if (t > 0) { wf = a / t; wc = b / t; } }
@@ -2340,7 +2344,11 @@ export class People {
   capAt(Zs, K, eg, zConst = 0) {
     const P = this.P, H = this.H, nL = this.nL, f = this.f, ind = this.ind;
     // Industry lifts farming past the organic ceiling as far as farming's own energy is met (E_AG a person fed).
-    const fert = Math.max(0.5, 1 + P.CO2_FERT * Math.log(this.co2 / P.CO2_0)), lift = this.econ.on ? softMin((this.econ.sup || 0) / Math.max(1, P.E_AG * this.people), 1, 4) : 0;
+    // The people it lifts are those industry and medicine reach (against the world's, its first century's
+    // farms read a share of its power as small as its reach: Earth's 1913 ~7% short).
+    let fed = 0;
+    if (this.econ.on) for (let c = 0; c < nL; c++) if (this.Ntot[c] > 0) fed += this.Ntot[c] * Math.max(ind[c], this.modern(c));
+    const fert = Math.max(0.5, 1 + P.CO2_FERT * Math.log(this.co2 / P.CO2_0)), lift = this.econ.on ? softMin((this.econ.sup || 0) / Math.max(1, P.E_AG * fed), 1, 4) : 0;
     this.lift = lift;
     for (let c = 0; c < nL; c++) {
       if (!H.alive[c]) { K[c] = 0; continue; }
@@ -3289,7 +3297,7 @@ export class People {
     const o = this.rOut && this.rOut.length === nL ? this.rOut : (this.rOut = new Float64Array(nL)), gw = this.rW && this.rW.length === nL ? this.rW : (this.rW = new Float64Array(nL));
     const kc = this.kCap && this.kCap.length === nL ? this.kCap : (this.kCap = new Float64Array(nL));
     const cog = Math.max(0, (E.AAI || 0) - (E.AIr || 0) - (E.Ap || 0)), phys = E.Ap || 0, wA = cog + phys > 0 ? cog / (cog + phys) : 0.5;
-    let zmax = -Infinity, so = 0, sF = 0, sD = 0, sB = 0, sw = 0;
+    let zmax = -Infinity, so = 0, sg = 0, sF = 0, sD = 0, sB = 0, sw = 0;
     const aw0 = this.aiW && this.aiW.length === nL ? this.aiW : null;
     for (let c = 0; c < nL; c++) { sF += wi.F[c] + wi.L[c] + (wi.G ? wi.G[c] : 0); sD += wi.D[c]; sB += wi.B[c]; if (aw0) sw += aw0[c]; if (ind[c] > 0 && N[c] > 0 && zc[c] > zmax) zmax = zc[c]; }
     const aw = sw > 0.5 ? aw0 : null;   // AI's work by polity where its machines stand (`aiAfter`), else the world's split
@@ -3302,9 +3310,9 @@ export class People {
       const fc = this.classes ? this.classes.fC[5 * c + 4] : 1;
       o[c] = k > 0 ? fc * A * Math.pow(k, a) * Math.pow(l, 1 - a) : 0;
       gw[c] = Math.pow(fc * A, 1 / (1 - a)) * l;
-      so += o[c];
+      so += o[c]; sg += gw[c];
     }
-    return { so, zmax };
+    return { so, soE: Math.pow(sg, 1 - a), zmax };   // soE: the sum were the capital at its efficient shares gw/Σgw (≥ so)
   }
 
   /**
@@ -3633,7 +3641,7 @@ export class People {
       // The world's output is its places' (`placeShares`): its TFP A(zmax) Σ o.
       const sh = Lh > 0 ? this.placeShares(E, Lh) : null, Aw = sh && sh.so > 0 ? P.A_I0 * ex(P.THETA_I * (sh.zmax - P.Z_IND)) * sh.so : null;
       const M = sh ? this.markets(z, wantC) : null, G = this.aiGroups(E, z, dt);   // energy by market (`markets`, `fuel`); AI by polity (`aiGroups`)
-      industrialStep(E, { Lh, z, za, A: Aw, M, G, Efood, Eoff, Ecdr, ending: end, sA, capR: this.solarRoom(), capS: this.swarmRoom(), keepF: 1 - phase, heatB: pause && pause.preserve ? P.HEAT_MAX * (1 - phase) + P.HEAT_HELD * phase : null }, dt, P);
+      industrialStep(E, { Lh, z, za, A: Aw, eff: sh && sh.so > 0 ? sh.soE / sh.so : 1, M, G, Efood, Eoff, Ecdr, ending: end, sA, capR: this.solarRoom(), capS: this.swarmRoom(), keepF: 1 - phase, heatB: pause && pause.preserve ? P.HEAT_MAX * (1 - phase) + P.HEAT_HELD * phase : null }, dt, P);
       if (G) this.aiAfter(G);
       this.placeSolar(E.Er);
       this.offBots = Math.max(this.offBots, E.ApS || 0); this.swPeak = Math.max(this.swPeak, E.cs || 0);

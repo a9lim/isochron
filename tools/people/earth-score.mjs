@@ -9,8 +9,9 @@
 // the singularity), dated by industry's start and by the world's passing 6 billion (1999), with the world's
 // milestones between (its people passing 1, 1.5, 2, 3, 4, 5, 6 billion) against history's.
 // usage: node tools/people/earth-score.mjs ['{PEOPLE overrides}'] [draws=4] [first=0]   (draws first…first+draws−1: past the joint fit's own, an out-of-sample read)
-//   env: ENGINE=7 the page's desktop engine restricted to the people's grid (tools/people/planet.mjs)
+//   env: ENGINE=7 the page's desktop engine restricted to the people's grid (tools/people/planet.mjs); SAVE=dir writes each draw's record to dir/{draw}.json
 import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // [name, lat0, lat1, lon0, lon1, observed % of the world's people]; the first box that holds a cell has it
@@ -119,6 +120,7 @@ if (process.argv[1] !== fileURLToPath(import.meta.url)) {
     p.stdout.on('data', d => (out += d)); p.stderr.on('data', d => (err += d));
     p.on('close', code => (code ? fail(new Error(err)) : ok(JSON.parse(out))));
   })));
+  if (process.env.SAVE) { mkdirSync(process.env.SAVE, { recursive: true }); runs.forEach((r, k) => writeFileSync(`${process.env.SAVE}/${first + k}.json`, JSON.stringify(r))); }
   const obs = REGIONS.map(r => r[5]), os = obs.reduce((a, b) => a + b, 0);
   const score = r => r.shares.reduce((s, m, k) => s + obs[k] / os * Math.abs(Math.log(Math.max(m, 1e-3) / (obs[k] / os))), 0);
   const sc = runs.map(score), mean = a => a.reduce((x, y) => x + y, 0) / a.length;

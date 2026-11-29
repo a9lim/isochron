@@ -218,6 +218,14 @@ test("the world's output is its places': each earns what its own capital and wor
     sum += own;
   }
   assert.ok(Math.abs(E.Y - sum) < 1e-9 * E.Y && pp.goods[2] === 0, `the world's ${E.Y} against its places' ${sum}`);
+  // Capital at its efficient shares (each place's gw = (fc A)^{1/(1−α)} ℓ of their sum) makes the efficient sum
+  // soE = (Σ gw)^{1−α} exactly, which the capital standing apart falls short of: the return the world's
+  // investment reads (a seed's factories in one place, its workers spread, had read under its cost).
+  assert.ok(sh.so < sh.soE, `apart ${sh.so} against the efficient ${sh.soE}`);
+  const gw = Array.from(pp.rW), G = gw.reduce((x, y) => x + y, 0);
+  gw.forEach((g, c) => { pp.wi.F[c] = 80 * g / G; });
+  const eff = People.prototype.placeShares.call(pp, E, Lh);
+  assert.ok(Math.abs(eff.so - eff.soE) < 1e-12 * eff.soE && Math.abs(eff.soE - sh.soE) < 1e-12 * eff.soE, `at the efficient shares ${eff.so} against ${eff.soE}`);
 });
 
 test("industry's works stay where they're built: the places' stocks are the world's, railways among them, and what war breaks the world loses", () => {

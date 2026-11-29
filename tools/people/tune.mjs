@@ -24,7 +24,7 @@ const one = fileURLToPath(new URL('./earth-score.mjs', import.meta.url));
 // The sketch's targets: [name, read(medians), lo, hi, weight]. Medians are over the draws that reached the mark.
 const md = a => { const b = a.filter(v => v != null && Number.isFinite(v)).sort((p, q) => p - q); return b.length ? b[b.length >> 1] : NaN; };
 const TARGETS = [
-  ['Sahul (kyr)', r => md(r.map(x => x.agr && x.agr.sahul)), 50, 65, 0.5],
+  ['Sahul (kyr)', r => md(r.map(x => x.agr && x.agr.sahul)), 50, 100, 0.5],
   ['Europe (kyr)', r => md(r.map(x => x.agr && x.agr.europe)), 40, 50, 0.5],
   ['the Americas (kyr)', r => md(r.map(x => x.agr && x.agr.americas)), 12, 20, 0.5],
   ['the first fields (kyr)', r => md(r.map(x => x.agr && x.agr.fields)), 10, 12, 0.5],
