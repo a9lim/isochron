@@ -79,7 +79,7 @@ export const DUST = {
   ALB_CRIT: 0.45,   // surface albedo where dust's forcing changes sign
   LEVEL: 6,         // the solve's grid at most (110 km): see "between levels"
   SWEEPS: 16,       // Gauss–Seidel sweeps warm on the CPU (four times as many cold)
-  GPU_PASSES: 240,  // Jacobi passes warm on the GPU (four times as many cold), at level 6
+  GPU_PASSES: 120,  // Jacobi passes warm on the GPU (three times as many cold), at level 6
 };
 
 export const NP = 6;                 // points of the year, the climate's
@@ -87,14 +87,10 @@ const R_KM = 6371, R_M = 6.371e6, DAY = 86400, YEAR_DAYS = 365.25;
 
 // ---------------------------------------------------------------- the gusts
 // Φ(m, t) = E[s²(s − t)⁺], s = |m x̂ + g|, g ~ N(0, I₂): σ = 1 units. Tabulated as
-// log Φ on m, t ∈ [0, 32] × [0, 24] at 0.25 from the Rice density's moments,
-// integrated down from the tail.
-const TS = 0.25, TM = 32, TT = 24, NMT = TM / TS + 1, NTT = TT / TS + 1;
+// log Φ + ½ (t − m)₊² on m, t ∈ [0, 32] × [0, 24] at 0.125 from the Rice density's
+// moments, integrated down from the tail (bilinear lookup: within 0.2%, no i0e/log per call).
+const TS = 0.125, INV_TS = 1 / TS, TM = 32, TT = 24, NMT = TM / TS + 1, NTT = TT / TS + 1;
 let TABLE = null;
-// Below the threshold log Φ falls off as the Rice density's log, −(t² + m²)/2 +
-// log I₀(tm); the table holds log Φ plus that (less its value at t = m, so it's
-// continuous), which is nearly polynomial between nodes.
-const tail = (m, t) => t > m ? 0.5 * (t - m) * (t - m) - Math.log(i0e(t * m)) + Math.log(i0e(m * m)) : 0;
 
 /** e^{−x} I₀(x), x ≥ 0 (Abramowitz and Stegun 9.8.1–2, |ε| < 2e-7). */
 export function i0e(x) {
@@ -111,7 +107,7 @@ export function i0e(x) {
 export function riceDensity(s, m) { return s * Math.exp(-0.5 * (s - m) * (s - m)) * i0e(s * m); }
 
 function buildTable() {
-  const T = new Float64Array(NMT * NTT), h = 0.01, per = Math.round(TS / h);
+  const T = new Float64Array(NMT * NTT), h = 0.0125, per = Math.round(TS / h);
   for (let a = 0; a < NMT; a++) {
     const m = a * TS, K = Math.ceil((m + 12) / h);
     // Cumulative ∫_s^∞ s^k f ds for k = 2, 3 by the trapezoid, from the top down.
@@ -125,7 +121,8 @@ function buildTable() {
     for (let b = 0; b < NTT; b++) {
       const k = b * per, t = b * TS;
       const F = k <= K ? G3[k] - t * G2[k] : 0;
-      T[a * NTT + b] = Math.log(Math.max(1e-300, F)) + tail(m, t);
+      const d = t > m ? t - m : 0;
+      T[a * NTT + b] = Math.log(Math.max(1e-300, F)) + 0.5 * d * d;
     }
   }
   return T;
@@ -145,28 +142,16 @@ function phiFar(m, t) {
   return Math.max(0, t * t * M1 + 2 * t * M2 + M3);   // E[(t + w)² w⁺], w = s − t
 }
 
-// Catmull–Rom weights for a fraction f between nodes 1 and 2 of four.
-function cr(f, w) {
-  const f2 = f * f, f3 = f2 * f;
-  w[0] = 0.5 * (-f3 + 2 * f2 - f); w[1] = 0.5 * (3 * f3 - 5 * f2 + 2); w[2] = 0.5 * (-3 * f3 + 4 * f2 + f); w[3] = 0.5 * (f3 - f2);
-}
-const WX = new Float64Array(4), WY = new Float64Array(4);
-
-/** E[s²(s − t)⁺] in σ = 1 units (bicubic in the table: within 1.3% wherever Φ > 1e-5, the worst where t ≈ m < 1). */
+/** E[s²(s − t)⁺] in σ = 1 units (bilinear in the 0.125 table: within 0.2%). */
 export function gustFactor(m, t) {
   if (m >= TM - TS || t >= TT - TS) return phiFar(m, t);
-  if (!TABLE) TABLE = buildTable();
-  const x = m / TS, y = t / TS;
-  const a = Math.min(NMT - 2, Math.floor(x)), b = Math.min(NTT - 2, Math.floor(y));
-  cr(x - a, WX); cr(y - b, WY);
-  let v = 0;
-  for (let p = 0; p < 4; p++) {
-    const ap = Math.max(0, Math.min(NMT - 1, a - 1 + p)) * NTT;
-    let r = 0;
-    for (let q = 0; q < 4; q++) r += WY[q] * TABLE[ap + Math.max(0, Math.min(NTT - 1, b - 1 + q))];
-    v += WX[p] * r;
-  }
-  return Math.exp(v - tail(m, t));
+  const T = TABLE || (TABLE = buildTable());
+  const x = m * INV_TS, y = t * INV_TS;
+  const a = x >= NMT - 2 ? NMT - 2 : x | 0, b = y >= NTT - 2 ? NTT - 2 : y | 0;
+  const fx = x - a, fy = y - b, i0 = a * NTT + b, i1 = i0 + NTT;
+  const v = (T[i0] + fy * (T[i0 + 1] - T[i0])) * (1 - fx) + (T[i1] + fy * (T[i1 + 1] - T[i1])) * fx;
+  const d = t > m ? t - m : 0;
+  return Math.exp(v - 0.5 * d * d);
 }
 
 /** The wind's part of the emission, m³/s³: E[s²(s − u_t)⁺] for mean speed V and gust σ (σ = 0: the hard threshold). */
@@ -229,6 +214,26 @@ function* downSteps(steps, x, k, out) {
  */
 export function downCells(x, a, b) {
   const { kidOff, kids, f, k, y } = x;
+  if (k === 5) {
+    for (let q = a; q < b; q++) {
+      const o = 5 * q;
+      let y0 = f[o], y1 = f[o + 1], y2 = f[o + 2], y3 = f[o + 3], y4 = f[o + 4];
+      for (let t = kidOff[q], e = kidOff[q + 1]; t < e; t++) {
+        const c = 5 * kids[t];
+        y0 += 0.5 * f[c]; y1 += 0.5 * f[c + 1]; y2 += 0.5 * f[c + 2]; y3 += 0.5 * f[c + 3]; y4 += 0.5 * f[c + 4];
+      }
+      y[o] = y0; y[o + 1] = y1; y[o + 2] = y2; y[o + 3] = y3; y[o + 4] = y4;
+    }
+    return;
+  }
+  if (k === 1) {
+    for (let q = a; q < b; q++) {
+      let s = f[q];
+      for (let t = kidOff[q], e = kidOff[q + 1]; t < e; t++) s += 0.5 * f[kids[t]];
+      y[q] = s;
+    }
+    return;
+  }
   for (let q = a; q < b; q++) {
     const o = q * k;
     for (let r = 0; r < k; r++) y[o + r] = f[o + r];
@@ -264,24 +269,48 @@ function up(steps, x, k, out = null) {
 
 /** A point of the year's emission and rain on the engine's cells [a, b), and their area-weighted inputs to `down`. */
 export function emitCells(x, a, b) {
-  const { wind, cw, rain, source, ut, gust, emission, C, Af, E, Rn, aw, ar, ae } = x;
+  const { wind, cw, rain, source, ut, gust, emission, C, Af, E, Rn, aw, ar, ae, a5 } = x;
+  const utNum = typeof ut === 'number', gNum = typeof gust === 'number';
   for (let i = a; i < b; i++) {
     const S = source ? source[i] : 0;
     let e = emission ? emission[i] : 0;
     if (S > 0) {
       const ux = wind[3 * i], uy = wind[3 * i + 1], uz = wind[3 * i + 2], V = Math.sqrt(ux * ux + uy * uy + uz * uz);
-      e += C * S * windFactor(V, typeof ut === 'number' ? ut : ut[i], typeof gust === 'number' ? gust : gust[i]);
+      e += C * S * windFactor(V, utNum ? ut : ut[i], gNum ? gust : gust[i]);
     }
-    const P = Math.max(0, rain[i]);
+    const P = rain[i] > 0 ? rain[i] : 0, af = Af[i];
     E[i] = e; Rn[i] = P;
-    ae[i] = Af[i] * e; ar[i] = Af[i] * P;
-    aw[3 * i] = Af[i] * cw[3 * i]; aw[3 * i + 1] = Af[i] * cw[3 * i + 1]; aw[3 * i + 2] = Af[i] * cw[3 * i + 2];
+    if (a5) {
+      const o5 = 5 * i;
+      a5[o5] = af * e; a5[o5 + 1] = af * P;
+      a5[o5 + 2] = af * cw[3 * i]; a5[o5 + 3] = af * cw[3 * i + 1]; a5[o5 + 4] = af * cw[3 * i + 2];
+    } else {
+      ae[i] = af * e; ar[i] = af * P;
+      aw[3 * i] = af * cw[3 * i]; aw[3 * i + 1] = af * cw[3 * i + 1]; aw[3 * i + 2] = af * cw[3 * i + 2];
+    }
   }
 }
 
 /** A point of the year's packed coefficients and source on the solve's cells [a, b) (its mean wind AW, rain AR, emission AE). */
 export function coeffCells(x, a, b) {
-  const { p, nbrOff, nbr, AW, AR, AE, ch, el, kd, co, src } = x;
+  const { p, nbrOff, nbr, AW, AR, AE, A5, ch, el, kd, co, src } = x;
+  if (A5) {
+    for (let i = a; i < b; i++) {
+      const o = 8 * (i * NP + p), t0 = nbrOff[i], oi = 5 * i;
+      const wx = A5[oi + 2], wy = A5[oi + 3], wz = A5[oi + 4];
+      co[o] = co[o + 1] = co[o + 2] = co[o + 3] = co[o + 4] = co[o + 5] = 0;
+      let base = 0;
+      for (let t = t0, e = nbrOff[i + 1]; t < e; t++) {
+        const oj = 5 * nbr[t];
+        const f = 0.5 * ((wx + A5[oj + 2]) * ch[3 * t] + (wy + A5[oj + 3]) * ch[3 * t + 1] + (wz + A5[oj + 4]) * ch[3 * t + 2]) * el[t];
+        const k = kd[t];
+        if (f > 0) { base += f + k; co[o + t - t0] = k; } else { base += k; co[o + t - t0] = k - f; }
+      }
+      co[o + 6] = base; co[o + 7] = A5[oi + 1];
+      src[i * NP + p] = A5[oi];
+    }
+    return;
+  }
   for (let i = a; i < b; i++) {
     const o = 8 * (i * NP + p), t0 = nbrOff[i];
     for (let k = 0; k < 6; k++) co[o + k] = 0;
@@ -305,6 +334,45 @@ export function finishCells(x, a, b) {
   const { L, rain, emit, albedo, area, m2, nb, kdry, scav, mee, yr, K_FORCE, ALB_CRIT, o } = x;
   let em = 0, dry = 0, wet = 0, burden = 0, tauM = 0, forM = 0;
   const bins = new Float64Array(nb), loads = new Float64Array(nb);
+  const invNP = 1 / NP, invAlb = 1 / ALB_CRIT;
+  if (nb === 2) {
+    const kd0 = kdry[0], kd1 = kdry[1], sc0 = scav[0], sc1 = scav[1], m0 = mee[0], m1 = mee[1];
+    const r0 = rain[0], r1 = rain[1], r2 = rain[2], r3 = rain[3], r4 = rain[4], r5 = rain[5];
+    const e0 = emit[0], e1 = emit[1], e2 = emit[2], e3 = emit[3], e4 = emit[4], e5 = emit[5];
+    const ld0 = o.load[0], ld1 = o.load[1], ld2 = o.load[2], ld3 = o.load[3], ld4 = o.load[4], ld5 = o.load[5];
+    const dp0 = o.dep[0], dp1 = o.dep[1], dp2 = o.dep[2], dp3 = o.dep[3], dp4 = o.dep[4], dp5 = o.dep[5];
+    const db0 = o.depBin[0], db1 = o.depBin[1];
+    const loadAnn = o.loadAnn, emitAnn = o.emitAnn, dryAnn = o.dryAnn, wetAnn = o.wetAnn, depAnn = o.depAnn, tau = o.tau, forcing = o.forcing;
+    let b0 = 0, b1 = 0, l0s = 0, l1s = 0;
+    for (let i = a; i < b; i++) {
+      const ar = area[i] * m2, base = i * 12;
+      let la = 0, da = 0, wa = 0, ta = 0, s0 = 0, s1 = 0, v0s = 0, v1s = 0;
+      // p = 0..5
+      let P, v0, v1, dr0, dr1, we0, we1;
+      P = r0[i]; v0 = L[base]; v1 = L[base + 1]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+      ld0[i] = v0 + v1; dp0[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      P = r1[i]; v0 = L[base + 2]; v1 = L[base + 3]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+      ld1[i] = v0 + v1; dp1[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      P = r2[i]; v0 = L[base + 4]; v1 = L[base + 5]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+      ld2[i] = v0 + v1; dp2[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      P = r3[i]; v0 = L[base + 6]; v1 = L[base + 7]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+      ld3[i] = v0 + v1; dp3[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      P = r4[i]; v0 = L[base + 8]; v1 = L[base + 9]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+      ld4[i] = v0 + v1; dp4[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      P = r5[i]; v0 = L[base + 10]; v1 = L[base + 11]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+      ld5[i] = v0 + v1; dp5[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      const ea = e0[i] + e1[i] + e2[i] + e3[i] + e4[i] + e5[i];
+      db0[i] = s0 * yr; db1[i] = s1 * yr;
+      const lA = loadAnn[i] = la * invNP, eA = emitAnn[i] = ea * yr, dA = dryAnn[i] = da * yr, wA = wetAnn[i] = wa * yr;
+      depAnn[i] = dA + wA;
+      const tA = tau[i] = ta * invNP;
+      const fA = forcing[i] = -K_FORCE * tA * (1 - (albedo ? albedo[i] : 0) * invAlb);
+      em += ar * eA; dry += ar * dA; wet += ar * wA; burden += ar * lA;
+      tauM += area[i] * tA; forM += area[i] * fA;
+      b0 += ar * db0[i]; b1 += ar * db1[i]; l0s += ar * v0s * invNP; l1s += ar * v1s * invNP;
+    }
+    return [em, dry, wet, burden, tauM, forM, b0, b1, l0s, l1s];
+  }
   for (let i = a; i < b; i++) {
     let la = 0, ea = 0, da = 0, wa = 0, ta = 0;
     const ar = area[i] * m2;
@@ -314,16 +382,16 @@ export function finishCells(x, a, b) {
       const P = rain[p][i];
       for (let q = 0; q < nb; q++) {
         const v = L[(i * NP + p) * nb + q], dr = v * kdry[q], we = v * scav[q] * P;
-        l += v; d += dr + we; da += dr; wa += we; loads[q] += ar * v / NP;
+        l += v; d += dr + we; da += dr; wa += we; loads[q] += ar * v * invNP;
         o.depBin[q][i] += (dr + we) * yr;
         ta += v * mee[q];
       }
       o.load[p][i] = l; o.dep[p][i] = d;
       la += l; ea += emit[p][i];
     }
-    o.loadAnn[i] = la / NP; o.emitAnn[i] = ea * yr; o.dryAnn[i] = da * yr; o.wetAnn[i] = wa * yr; o.depAnn[i] = (da + wa) * yr;
-    o.tau[i] = ta / NP;
-    o.forcing[i] = -K_FORCE * o.tau[i] * (1 - (albedo ? albedo[i] : 0) / ALB_CRIT);
+    o.loadAnn[i] = la * invNP; o.emitAnn[i] = ea * yr; o.dryAnn[i] = da * yr; o.wetAnn[i] = wa * yr; o.depAnn[i] = (da + wa) * yr;
+    o.tau[i] = ta * invNP;
+    o.forcing[i] = -K_FORCE * o.tau[i] * (1 - (albedo ? albedo[i] : 0) * invAlb);
     em += ar * o.emitAnn[i]; dry += ar * o.dryAnn[i]; wet += ar * o.wetAnn[i]; burden += ar * o.loadAnn[i];
     tauM += area[i] * o.tau[i]; forM += area[i] * o.forcing[i];
     for (let q = 0; q < nb; q++) bins[q] += ar * o.depBin[q][i];
@@ -393,6 +461,7 @@ export class Dust {
     this.orders = [Int32Array.from(byLon), Int32Array.from(byLon.reverse()), Int32Array.from(byLat), Int32Array.from(byLat.reverse())];
     // (The arrays the pool's kernels touch are shared: `emitCells`, `coeffCells`, `finishCells`.)
     this.aw = shared(Float64Array, 3 * nf); this.ar = shared(Float64Array, nf); this.ae = shared(Float64Array, nf);
+    this.a5 = shared(Float64Array, 5 * nf); this.dA5 = shared(Float64Array, 5 * n);
     this.dAW = shared(Float64Array, 3 * n); this.dAR = shared(Float64Array, n); this.dAE = shared(Float64Array, n);   // `down`'s, on the solve's cells
     this.Lf = shared(Float32Array, NP * nf * nb);   // the loads on the engine's cells (`up`'s)
     this.out = null;
@@ -414,14 +483,14 @@ export class Dust {
   *phaseSteps(p, { wind, carry = null, rain, source = null, ut = this.P.U_T, gust = this.P.GUST, emission = null }) {
     const g = this.grid, nf = this.nf;
     const cw = carry || carryingWind(g, wind);
-    yield* parallel('dustEmit', emitCells, { wind, cw, rain, source, ut, gust, emission, C: this.P.C * DAY, Af: this.areaF, E: this.emit[p], Rn: this.rain[p], aw: this.aw, ar: this.ar, ae: this.ae }, nf);
+    yield* parallel('dustEmit', emitCells, { wind, cw, rain, source, ut, gust, emission, C: this.P.C * DAY, Af: this.areaF, E: this.emit[p], Rn: this.rain[p], a5: this.a5 }, nf);
     yield;
-    // Down to the solve's grid: sums of area × value, and the area-weighted mean wind.
-    const AE = yield* downSteps(this.steps, this.ae, 1, this.dAE), AR = yield* downSteps(this.steps, this.ar, 1, this.dAR), AW = yield* downSteps(this.steps, this.aw, 3, this.dAW);
+    // Down to the solve's grid in one fused 5-component pass (emission, rain, and 3-vector wind).
+    const A5 = yield* downSteps(this.steps, this.a5, 5, this.dA5);
     yield;
     const sg = this.solveGrid, n = this.n, A = this.areaKm;
-    for (let i = 0; i < n; i++) { const r = 1 / A[i]; AW[3 * i] *= r; AW[3 * i + 1] *= r; AW[3 * i + 2] *= r; }
-    yield* parallel('dustCoeffs', coeffCells, { p, nbrOff: sg.nbrOff, nbr: sg.nbr, AW, AR, AE, ch: this.chord, el: this.elen, kd: this.kdiff, co: this.co, src: this.src }, n);
+    for (let i = 0; i < n; i++) { const r = 1 / A[i], o = 5 * i; A5[o + 2] *= r; A5[o + 3] *= r; A5[o + 4] *= r; }
+    yield* parallel('dustCoeffs', coeffCells, { p, nbrOff: sg.nbrOff, nbr: sg.nbr, A5, ch: this.chord, el: this.elen, kd: this.kdiff, co: this.co, src: this.src }, n);
   }
 
   /** The CPU's reference: Gauss–Seidel sweeps over all phases and bins; stops when the largest change is below tol of the largest load. */

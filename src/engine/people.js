@@ -933,33 +933,57 @@ export function taskLabor(Lh, A, beta, sigma) {
  * step that crosses K keeps its side's law (a small error). Returns the new total, the births' and
  * deaths' rates, famine's deaths and medicine's factor on senescence.
  */
-export function demography(N, K, yg, dt, P, sigma = 0, store = 0, bf = 1, real = null, aging = null, city = 0, med = 0, heat = 0, path = 0, usual = Infinity) {
-  const b = bf * (P.B_MIN + (P.B_PRE - P.B_MIN) / (1 + Math.pow(Math.max(0, yg) / P.Y_B, P.K_B)));
-  // Medicine first; then, as fertility's fall ages the population, the crude death rate rises again.
-  // The pathogens' deaths (src/engine/pathogens.js) × medicine, as the density's are.
-  // The pathogens (src/engine/pathogens.js): the deaths below (the floor's and the density's) already stand for the
-  // diseases a people usually bears, as much as F_DIS of them (at the step's start), so the pathogens' deaths take
-  // the place of the place's own usual (its pathogens' deaths over T_USUAL), at most that, by a soft maximum of
-  // order 8: where they kill as usual the people stand where they did, and past it (a plague, a people meeting
-  // diseases it never had) the excess is theirs, a rate over the step × medicine.
-  const S = Math.min(usual, P.F_DIS * (P.D_LO + (P.B_PRE - P.D_LO) * Math.min(1, K > 1e-9 ? N / K : 1))), hi = Math.max(S, path), lw = Math.min(S, path);
-  const ex = path > 0 && hi > 0 ? hi * Math.pow(1 + (lw / hi) ** 8, 0.125) - S : 0;
-  const m = P.M_MIN + (1 - P.M_MIN) * Math.exp(-Math.max(0, yg) / P.Y_D - P.U_MED * med), ms = Math.pow(m, P.M_SEN), dis = m * path, age = (aging !== null ? ms * aging : P.AGE * (1 - Math.exp(-Math.max(0, yg) / P.Y_AGE))) + (city > 0 ? P.D_CITY * city * ((m - P.M_MIN) / (1 - P.M_MIN)) ** 2 : 0) + heat + m * ex;
-  if (!(K > 1e-9)) return { N: N * Math.exp(-dt / 20), b, d: 0.05, famine: 0, m: ms, floor: m * P.D_LO + age, dis };   // the land feeds no one (an ice sheet's or the sea's advance on the live planet)
+export function demography(N, K, yg, dt, P, sigma = 0, store = 0, bf = 1, real = null, aging = null, city = 0, med = 0, heat = 0, path = 0, usual = Infinity, out = {}) {
+  const yp = yg > 0 ? yg : 0;
+  const b = yp > 0 ? bf * (P.B_MIN + (P.B_PRE - P.B_MIN) / (1 + Math.pow(yp / P.Y_B, P.K_B))) : bf * P.B_PRE;
+  // The pathogens (src/engine/pathogens.js): soft max of order 8 against usual.
+  let exPath = 0;
+  if (path > 0) {
+    const capS = P.F_DIS * (P.D_LO + (P.B_PRE - P.D_LO) * (K > 1e-9 ? (N < K ? N / K : 1) : 1));
+    const S = usual < capS ? usual : capS;
+    if (S <= 0) exPath = path;
+    else {
+      const hi = S > path ? S : path, lw = S < path ? S : path;
+      const q = lw / hi, q2 = q * q, q4 = q2 * q2;
+      exPath = hi * Math.sqrt(Math.sqrt(Math.sqrt(1 + q4 * q4))) - S;
+    }
+  }
+  let m, ms;
+  if (yp === 0 && med === 0) { m = 1; ms = 1; }
+  else {
+    m = P.M_MIN + (1 - P.M_MIN) * Math.exp(-yp / P.Y_D - P.U_MED * med);
+    ms = Math.pow(m, P.M_SEN);
+  }
+  const dis = m * path;
+  const cityTerm = city > 0 ? P.D_CITY * city * ((m - P.M_MIN) / (1 - P.M_MIN)) ** 2 : 0;
+  const age = (aging !== null ? ms * aging : (yp > 0 ? P.AGE * (1 - Math.exp(-yp / P.Y_AGE)) : 0)) + cityTerm + heat + m * exPath;
+  const floor = m * P.D_LO + age;
+  if (!(K > 1e-9)) { out.N = N * Math.exp(-dt / 20); out.b = b; out.d = 0.05; out.famine = 0; out.m = ms; out.floor = floor; out.dis = dis; return out; }
   let r, a;
-  if (N <= K) { r = b - m * P.D_LO - age; a = m * (P.B_PRE - P.D_LO) / K; }
+  if (N <= K) { r = b - floor; a = m * (P.B_PRE - P.D_LO) / K; }
   else { r = b - m * P.B_PRE - age + P.F_FAM; a = P.F_FAM / K; }
   // The years' famines past the mean's, held over the step.
   let dv = 0;
   if ((sigma > 1e-6 || real) && N > 0) {
     const y = K / N, u = 1 - store - y, ph = real ? real.phi : 0;
-    const ex = (m, s) => y * s > 1e-9 ? y * s * partialG((u - y * m) / (y * s)) : Math.max(0, u - y * m);
-    dv = P.F_FAM * Math.max(0, (ph < 1 ? (1 - ph) * ex(0, sigma) : 0) + (ph > 0 ? ph * ex(real.m, real.s) : 0) - Math.max(0, u));
-    r -= dv;
+    let tot = 0;
+    if (ph < 1) {
+      const ys = y * sigma;
+      tot += (1 - ph) * (ys > 1e-9 ? ys * partialG(u / ys) : (u > 0 ? u : 0));
+    }
+    if (ph > 0) {
+      const ys = y * real.s, um = u - y * real.m;
+      tot += ph * (ys > 1e-9 ? ys * partialG(um / ys) : (um > 0 ? um : 0));
+    }
+    const diff = tot - (u > 0 ? u : 0);
+    if (diff > 0) { dv = P.F_FAM * diff; r -= dv; }
   }
-  const e = Math.exp(Math.max(-50, Math.min(50, r * dt)));
-  const Nn = Math.abs(r) > 1e-12 ? r * N * e / (r + a * N * (e - 1)) : N / (1 + a * N * dt);
-  return { N: Nn > 0 && Number.isFinite(Nn) ? Nn : 0, b, d: b - (r - a * N), famine: dv, m: ms, floor: m * P.D_LO + age, dis };   // m: senescence's medicine; floor: the well-fed death rate (classes: the elites'); dis: the pathogens' deaths a year
+  const rdt = r * dt;
+  const e = Math.exp(rdt < -50 ? -50 : rdt > 50 ? 50 : rdt);
+  const Nn = r > 1e-12 || r < -1e-12 ? r * N * e / (r + a * N * (e - 1)) : N / (1 + a * N * dt);
+  out.N = Nn > 0 && Number.isFinite(Nn) ? Nn : 0;
+  out.b = b; out.d = b - (r - a * N); out.famine = dv; out.m = ms; out.floor = floor; out.dis = dis;
+  return out;
 }
 
 /**
@@ -2347,64 +2371,82 @@ export class People {
     }
   }
   capAt(Zs, K, eg, zConst = 0) {
-    const P = this.P, H = this.H, nL = this.nL, f = this.f, ind = this.ind;
+    const P = this.P, H = this.H, nL = this.nL, f = this.f, ind = this.ind, econOn = this.econ.on;
     // Industry lifts farming past the organic ceiling as far as farming's own energy is met (E_AG a person fed).
-    // The people it lifts are those industry and medicine reach (against the world's, its first century's
-    // farms read a share of its power as small as its reach: Earth's 1913 ~7% short).
     let fed = 0;
-    if (this.econ.on) for (let c = 0; c < nL; c++) if (this.Ntot[c] > 0) fed += this.Ntot[c] * Math.max(ind[c], this.modern(c));
-    const fert = Math.max(0.5, 1 + P.CO2_FERT * Math.log(this.co2 / P.CO2_0)), lift = this.econ.on ? softMin((this.econ.sup || 0) / Math.max(1, P.E_AG * fed), 1, 4) : 0;
+    if (econOn) for (let c = 0; c < nL; c++) if (this.Ntot[c] > 0) fed += this.Ntot[c] * Math.max(ind[c], this.modern(c));
+    const fert = Math.max(0.5, 1 + P.CO2_FERT * Math.log(this.co2 / P.CO2_0)), lift = econOn ? softMin((this.econ.sup || 0) / Math.max(1, P.E_AG * fed), 1, 4) : 0;
     this.lift = lift;
+    // When z is constant (!Zs: K2), hoist all z-only quantities out of the 10,741-cell loop.
+    let ezC = 0, pfC = 0, xFarmC = 0, capBaseC = 0, capIC = 0, seedC = 0, keepC = 0, herdBaseC = 0;
+    if (!Zs) {
+      ezC = ex(P.THETA * zConst);
+      pfC = ezC / (1 + (ezC - 1) / P.CAP_F);
+      xFarmC = ex(P.THETA * (zConst - P.Z_FARM));
+      capBaseC = xFarmC / (1 + (xFarmC - 1) / P.CAP_A);
+      capIC = softMin(xFarmC, P.CAP_A * P.LIFT_MAX, 1);
+      seedC = 1 / (P.R_SEED0 * Math.exp(Math.min(Math.max(0, zConst - P.Z_FARM) / P.Z_R, 50)));
+      keepC = this.keepRate(zConst);
+      const zh = zConst - P.Z_HERD, xh = ex(P.THETA * Math.max(0, zh));
+      herdBaseC = sig(zh / P.W_HERD) * xh / (1 + (xh - 1) / P.CAP_H) * (1 - this.rewild);
+    }
+    const alive = H.alive, pathH = H.path, bL = H.bL, bS = H.bS, herdH = H.herd, area = H.area;
+    const Ntot = this.Ntot, goods = this.goods, mega = this.mega, fish = this.fish, fC = this.classes.fC;
+    const hEc = this.hEc, labH = this.labH, Ksyn = this.Ksyn, boiled1 = 1 - this.boiled, rewild1 = 1 - this.rewild;
+    const meatDen = 1 / (1 + P.MEAT * P.MG_REF), invY_D = 1 / P.Y_D;
+    const handsArr = Zs ? (this.hands || (this.hands = new Float64Array(nL))) : null;
     for (let c = 0; c < nL; c++) {
-      if (!H.alive[c]) { K[c] = 0; continue; }
-      const z = Zs ? Zs[c] : zConst, ez = ex(P.THETA * z);
-      const PF = ez / (1 + (ez - 1) / P.CAP_F);
+      if (!alive[c]) { K[c] = 0; continue; }
+      const z = Zs ? Zs[c] : zConst;
+      let PF;
+      if (Zs) { const ez = ex(P.THETA * z); PF = ez / (1 + (ez - 1) / P.CAP_F); } else PF = pfC;
       let farm = 0, hands = 1;
-      // Migrants who farm (their best knowledge past farming's) see unfarmed land as the fields
-      // they'd make of it: MIGR_F of its arable land, with crops suited MIGR_S (the spread's
-      // weights only: a farming people's spread is demic, Ammerman and Cavalli-Sforza's wave of
-      // advance, from memory; with the cell's own fields alone, a continent of foragers had looked
-      // full to them, and farmers never came).
-      const fc = !Zs && f[c] <= 0 && zConst >= P.Z_FARM ? P.MIGR_F * this.arableOf(c) : f[c];
+      const fc0 = f[c];
+      const fc = !Zs && fc0 <= 0 && zConst >= P.Z_FARM ? P.MIGR_F * this.arableOf(c) : fc0;
+      const ic = ind[c], modC = econOn ? this.modern(c) : 0;
       if (fc > 0) {
-        // The organic ceiling, and industry's above it (fertilizer, machines, breeding: a few times
-        // the organic yields, modern grain's against pre-industrial, from memory), each approached softly.
-        // Draft animals lift the organic ceiling's yield (TRACT); industry's machines take over above it.
-        const x = ex(P.THETA * (z - P.Z_FARM)), cap = x / (1 + (x - 1) / P.CAP_A) * (1 + P.TRACT * this.animHere(c)), capI = softMin(x, P.CAP_A * P.LIFT_MAX, 1);
-        const PA = cap + Math.max(ind[c], this.modern(c)) * lift * Math.max(0, capI - cap);
-        // What hands work (`feed`): the organic economy's part of the yield, and of that what industry's machines leave.
-        hands = (cap / PA) * (1 - ind[c]);
-        // Less the seed kept for the next sowing (working capital's first claim), and what the store
-        // loses between harvests (the hungry season).
-        const seed = 1 / (P.R_SEED0 * Math.exp(Math.min(Math.max(0, z - P.Z_FARM) / P.Z_R, 50))), l = this.keepRate(z) * (1 - P.G_K * this.built(c, 'G'));
-        farm = fc === f[c] ? this.fieldYield(c, fc, l) * this.suitHere(c) * PA * fert * (1 - seed) : this.fieldYield(c, fc, l) * P.MIGR_S * PA * fert * (1 - seed);
+        let capBase, capI, seed, kr;
+        if (Zs) {
+          const x = ex(P.THETA * (z - P.Z_FARM));
+          capBase = x / (1 + (x - 1) / P.CAP_A);
+          capI = lift > 0 ? softMin(x, P.CAP_A * P.LIFT_MAX, 1) : 0;
+          seed = 1 / (P.R_SEED0 * Math.exp(Math.min(Math.max(0, z - P.Z_FARM) / P.Z_R, 50)));
+          kr = this.keepRate(z);
+        } else {
+          capBase = capBaseC; capI = capIC; seed = seedC; kr = keepC;
+        }
+        const cap = capBase * (1 + P.TRACT * this.animHere(c));
+        const PA = lift > 0 ? cap + (ic > modC ? ic : modC) * lift * (capI > cap ? capI - cap : 0) : cap;
+        hands = (cap / PA) * (1 - ic);
+        const l = kr * (1 - P.G_K * this.built(c, 'G'));
+        farm = this.fieldYield(c, fc, l) * (fc === fc0 ? this.suitHere(c) : P.MIGR_S) * PA * fert * (1 - seed);
       }
-      // The land's, as habitable as the place still is in its heat and as far as its outdoor work holds; and what energy buys indoors, until the oceans boil.
-      // The tropics' diseases among settled farmers (malaria spread with clearing and standing water;
-      // Livingstone 1958 on West Africa's yams, from memory), as far as medicine hasn't put them down.
-      const yg = this.Ntot[c] > 0 ? this.goods[c] / this.Ntot[c] : 0, sick = 1 + P.PATH * H.path[c] * Math.exp(-Math.max(0, yg) / P.Y_D - P.U_MED * this.modern(c));
-      // Foraging on land with its game, or herding where the herds yield more; the sea's, the fish's share left.
-      const forage = H.bL[c] * (1 + P.MEAT * this.mega[c]) / (1 + P.MEAT * P.MG_REF) * PF * eg;
-      // Herders need animals: their herd is the stock's (`stocks`), its share of what the grass keeps.
+      const nc = Ntot[c], yg = nc > 0 ? goods[c] / nc : 0;
+      const sick = pathH[c] > 0 ? (yg <= 0 && modC === 0 ? 1 + P.PATH * pathH[c] : 1 + P.PATH * pathH[c] * Math.exp(-(yg > 0 ? yg : 0) * invY_D - P.U_MED * modC)) : 1;
+      const forage = bL[c] * (1 + P.MEAT * mega[c]) * meatDen * PF * eg;
       let herd = 0;
-      const an = H.herd[c] > 0 ? this.animHere(c) : 0;
-      if (an > 0) {   // retired with the fields where a preserving ending rewilds the land
-        const zh = z - P.Z_HERD, xh = ex(P.THETA * Math.max(0, zh));
-        herd = sig(zh / P.W_HERD) * H.herd[c] * an * xh / (1 + (xh - 1) / P.CAP_H) * (1 - this.rewild);
+      const an = herdH[c] > 0 ? this.animHere(c) : 0;
+      if (an > 0) {
+        if (Zs) {
+          const zh = z - P.Z_HERD, xh = ex(P.THETA * (zh > 0 ? zh : 0));
+          herd = sig(zh / P.W_HERD) * herdH[c] * an * xh / (1 + (xh - 1) / P.CAP_H) * rewild1;
+        } else {
+          herd = herdBaseC * herdH[c] * an;
+        }
       }
-      // Each way's food as its elite organizes it (coordination: src/engine/classes.js `coord`).
-      const fC = this.classes.fC, o5 = 5 * c;
+      const o5 = 5 * c;
       herd *= fC[o5 + 1]; farm *= fC[o5 + 3];
-      const sea = H.bS[c] * this.fish[c] * PF * eg * fC[o5 + 2];
-      K[c] = this.hEc[c] * this.labH[c] * H.area[c] * this.coldOK(c, z) * ((1 - fc) * Math.max(forage, herd) + sea + farm / sick) + this.Ksyn[c] * (1 - this.boiled);
-      // Herders' hold on the unfarmed land, as a share of the cell they'd graze at the food capacity
-      // (drawn: the pasture, by how near the capacity the people are).
+      const sea = bS[c] * fish[c] * PF * eg * fC[o5 + 2];
+      const cold = this.coldOK(c, z), envF = hEc[c] * labH[c] * cold, envA = envF * area[c];
+      const L = (1 - fc) * (forage > herd ? forage : herd), farmS = farm / sick, syn = Ksyn[c] * boiled1;
+      K[c] = envA * (L + sea + farmS) + syn;
       if (Zs) {
-        this.herdS[c] = herd > 0 ? (1 - fc) * sig(Math.log(herd / Math.max(forage, 1e-12)) / 0.3) * this.hEc[c] * this.labH[c] * this.coldOK(c, z) : 0; this.Kown[c] = K[c];
-        // Each way of life's food (peoples' ways): the land's, foraged or herded as herders hold it.
-        const a = this.hEc[c] * this.labH[c] * H.area[c] * this.coldOK(c, z), L = (1 - fc) * Math.max(forage, herd), hs = herd > 0 ? sig(Math.log(herd / Math.max(forage, 1e-12)) / 0.3) : 0, w = this.wol, o = 5 * c;
-        w[o] = a * L * (1 - hs); w[o + 1] = a * L * hs; w[o + 2] = a * sea; w[o + 3] = a * farm / sick; w[o + 4] = this.Ksyn[c] * (1 - this.boiled);
-        (this.hands || (this.hands = new Float64Array(nL)))[c] = hands;
+        const hs = herd > 0 ? sig(Math.log(herd / (forage > 1e-12 ? forage : 1e-12)) / 0.3) : 0;
+        this.herdS[c] = (1 - fc) * hs * envF;
+        this.Kown[c] = K[c];
+        const w = this.wol;
+        w[o5] = envA * L * (1 - hs); w[o5 + 1] = envA * L * hs; w[o5 + 2] = envA * sea; w[o5 + 3] = envA * farmS; w[o5 + 4] = syn;
+        handsArr[c] = hands;
       }
     }
   }
@@ -2514,10 +2556,25 @@ export class People {
    */
   suit(q, c) {
     if (q < 0) return 0;
-    const o = this.packages[q].clim, x = this.H.clim, S = this.P.CLIM_S, w = 1 + this.P.BREED * (this.ind ? this.ind[c] : 0);
-    let d2 = 0;
-    for (let k = 0; k < 4; k++) { const d = (x[4 * c + k] - o[k]) / S[k]; d2 += d * d; }
-    return Math.exp(-0.5 * d2 / (w * w));
+    const pq = this.packages[q], x = this.H.clim;
+    if (pq._clim !== x) {
+      const nL = this.nL, o = pq.clim, S = this.P.CLIM_S;
+      const o0 = o[0], o1 = o[1], o2 = o[2], o3 = o[3];
+      const i0 = 1 / S[0], i1 = 1 / S[1], i2 = 1 / S[2], i3 = 1 / S[3];
+      const d2 = new Float32Array(nL), s0 = new Float32Array(nL);
+      for (let i = 0; i < nL; i++) {
+        const b = 4 * i;
+        const a0 = (x[b] - o0) * i0, a1 = (x[b + 1] - o1) * i1, a2 = (x[b + 2] - o2) * i2, a3 = (x[b + 3] - o3) * i3;
+        const dd = a0 * a0 + a1 * a1 + a2 * a2 + a3 * a3;
+        d2[i] = dd;
+        s0[i] = dd > 36 ? 0 : Math.exp(-0.5 * dd);
+      }
+      pq._clim = x; pq._d2 = d2; pq._s0 = s0;
+    }
+    const ic = this.ind ? this.ind[c] : 0;
+    if (!(ic > 0)) return pq._s0[c];
+    const w = 1 + this.P.BREED * ic;
+    return Math.exp(-0.5 * pq._d2[c] / (w * w));
   }
   /**
    * The suitability of the crops farmed here, as farmers have bred them to the place since they took
@@ -2595,6 +2652,7 @@ export class People {
     // industry, where neither aging nor the workers' share is read).
     const pyT = this.pyT = stepTables(dt, shift, this.pyT), longStep = dt >= COHORTS.T_STABLE;
     if (longStep) this.pyrStale = true;
+    const demOut = this.demOut || (this.demOut = { N: 0, b: 0, d: 0, famine: 0, m: 0, floor: 0, dis: 0 });
     for (let c = 0; c < nL; c++) {
       const Nt = Ntot[c];
       if (!(Nt > 1e-6)) { Ntot[c] = 0; continue; }
@@ -2604,7 +2662,8 @@ export class People {
       const z = this.zc ? this.zc[c] : 0, fc = this.f[c], tp = rt ? rt.pool(c) : null, sg = this.harvestSigma(c, fc) / (tp ? tp.pool : 1);
       const st = this.reserve(c, fc, z);
       const real = this.realYears(c, fc, tp, ry);
-      const { N: Nn, famine, b: bc, d: dc, m: mc, floor, dis } = demography(Nt, Kh, this.goods[c] / Nt, dt, P, sg, st, bf, real, this.aging[c], this.cityShare ? this.cityShare[c] : 0, this.modern(c), this.dHeat[c], dPg[c], pg.usual[c]);
+      const dm = demography(Nt, Kh, this.goods[c] / Nt, dt, P, sg, st, bf, real, this.aging[c], this.cityShare ? this.cityShare[c] : 0, this.modern(c), this.dHeat[c], dPg[c], pg.usual[c], demOut);
+      const Nn = dm.N, famine = dm.famine, bc = dm.b, dc = dm.d, mc = dm.m, floor = dm.floor, dis = dm.dis;
       this.disD += dis * Nt;
       // (demography takes a total that isn't finite as none: said here, where it arose)
       if (this.debug && !Number.isFinite(famine)) throw new Error(`growth: famine at ${c} = ${famine} (N ${Nt}, K ${Kh}, goods ${this.goods[c]}, σ ${sg}, store ${st}, years ${real ? `φ ${real.phi} m ${real.m} s ${real.s}` : 'none'}, the years' moments ${this.yr ? this.yr.map(a => a[c]).join(' ') : '–'} over ${this.yrW}, pool ${tp ? `${tp.pool} τ ${tp.tau} market ${tp.k} mean ${this.yrM ? this.yrM[tp.k] : '–'}` : '–'}, harvest ${this.harvestCoef(c, fc).join(' ')}, sR ${this.H.sR[c]}) at t ${this.t.toFixed(1)}; not finite there: ${this.unfinite(c)}`);
@@ -2657,8 +2716,9 @@ export class People {
       let wN = 0, nN = 0;
       for (let c = 0; c < nL; c++) {
         if (!(Ntot[c] > 0)) continue;
-        sc[c] = u[c] * Math.pow(Math.max(S[c], 1) / P.S_CITY_REF, P.BETA_CITY - 1);
-        wN += ((1 - eP[c]) * ((1 - u[c]) + sc[c]) + eP[c] * P.R_ELITE) * sR[c] * Ntot[c]; nN += sR[c] * Ntot[c];
+        const uc = u[c];
+        sc[c] = uc > 0 ? uc * Math.pow(Math.max(S[c], 1) / P.S_CITY_REF, P.BETA_CITY - 1) : 0;
+        wN += ((1 - eP[c]) * ((1 - uc) + sc[c]) + eP[c] * P.R_ELITE) * sR[c] * Ntot[c]; nN += sR[c] * Ntot[c];
       }
       const k = wN > 0 ? nN / wN : 1;
       for (let c = 0; c < nL; c++) {
@@ -2759,10 +2819,10 @@ export class People {
     const { cells: act, nc: na, edges: ae, ne } = this.reach(N, nsub);
     const gd = this.goods, Y2 = this.dY2 || (this.dY2 = new Float64Array(nL));
     for (let q = 0; q < na; q++) { const c = act[q]; Y2[c] = K2[c] + (gd ? Math.max(0, gd[c]) : 0); kd[c] = Y2[c] / H.area[c]; }
-    // Each edge's coefficient, kScale × k × ρ, with its ends: every substep, or with industry's many
-    // (past NSUB_MAX) once a step, at its start (a substep's mixing barely moves the knowledge the law
-    // reads, and its laws cost ~10× the flux), when the settlers' states also cross once, by what crossed.
-    const lump = nsub > this.P.NSUB_MAX, pol = this.pol, T = ids.T, eps = this.P.ID_EPS;
+    // Each edge's coefficient, kScale × k × ρ, with its ends: computed once per step (a substep's mixing
+    // barely moves the knowledge the law reads, and its laws cost ~10× the flux), with settlers' states
+    // crossing once at the step's end when nsub > 1.
+    const lump = nsub > 1, pol = this.pol, T = ids.T, eps = this.P.ID_EPS;
     const xs = this.dEdges || (this.dEdges = { e: new Int32Array(F.m), c: new Int32Array(F.m), d: new Int32Array(F.m), k: new Float64Array(F.m), fw: new Float64Array(F.m), bk: new Float64Array(F.m), gc: new Float64Array(F.m), gd: new Float64Array(F.m) });
     const xe = xs.e, xc = xs.c, xd = xs.d, xk = xs.k, fw = xs.fw, bk = xs.bk, gC = xs.gc, gD = xs.gd, Fa = F.a, Fb = F.b, Fk = F.k, Fh = F.hop;
     const nat = pol ? pol.nat : null, P = this.P, kch = P.K_CHAIN, pg = this.pathogens, sea = this.dSea && this.dSea.length === 2 * F.m ? this.dSea : (this.dSea = new Float64Array(2 * F.m).fill(1));
@@ -2891,18 +2951,29 @@ export class People {
     // Each source market's captives and its most captive place (whose people's survival stands for theirs).
     const src = new Map();
     for (const [c, n] of Q) { const m = mo[c]; let e = src.get(m); if (!e) src.set(m, e = { n: 0, rep: c, rn: 0, cells: [] }); e.n += n; e.cells.push(c); if (n > e.rn) { e.rn = n; e.rep = c; } }
+    // Sort demanding destination markets descending by demand so the inner loop breaks as soon as dm[m] <= tw[KD - 1].
+    const dst = [];
+    for (let m = 0; m < nm; m++) if (dm[m] > 0) dst.push(m);
+    dst.sort((a, b) => dm[b] - dm[a]);
     const KD = P.KD_CAPT, nu = rt.mNu, mZ = rt.mZ, mS = rt.mS, pg = this.pathogens;
+    const mReach = sized(this, 'cReach', Float64Array, nm);
+    for (let m = 0; m < nm; m++) mReach[m] = rt.reach(mZ[m]);
+    const RS = rt.R ? rt.R.S : null, nuMin = rt.C ? rt.C.NU_MIN : 1e-4;
     const tk = new Int32Array(KD), tw = new Float64Array(KD), tp = new Float64Array(KD);
+    const nDst = dst.length;
     for (const [ms, e] of src) {
       let nk = 0;
       tk.fill(-1); tw.fill(0);
-      const mf = this.mortF(e.rep);
-      for (let m = 0; m < nm; m++) {
-        // (A market's weight is at most its demand, the route's e^{−cost/reach} at most one: one no more than the
-        // KD-th best so far can't enter.)
-        if (!(dm[m] > 0) || !(dm[m] > tw[KD - 1])) continue;
-        const L = rt.reach(Math.max(mZ[ms], mZ[m])), v = nu ? Math.max(nu[ms], nu[m]) : 0, sI = mS ? Math.max(mS[ms], mS[m]) : 0, x = rt.between(ms, m, v, sI, L);
-        let w = dm[m] * Math.exp(-x / L);
+      const mf = this.mortF(e.rep), rMs = mReach[ms], vMs = nu ? nu[ms] : 0, sMs = mS ? mS[ms] : 0, rowMs = ms * nm;
+      for (let di = 0; di < nDst; di++) {
+        const m = dst[di], dmm = dm[m];
+        if (!(dmm > tw[KD - 1])) break;
+        const rM = mReach[m], L = rMs > rM ? rMs : rM;
+        const vM = nu ? nu[m] : 0, v = vMs > vM ? vMs : vM;
+        const sM = mS ? mS[m] : 0, sI = sMs > sM ? sMs : sM;
+        const x = m === ms ? 0 : (RS && v <= nuMin && sI <= 1e-6 ? RS[rowMs + m] : rt.between(ms, m, v, sI, L));
+        if (x > 18 * L) continue;
+        let w = dmm * Math.exp(-x / L);
         if (!(w > tw[KD - 1])) continue;   // (survival only lowers it)
         w *= pg.seasoning(e.rep, best[m], mf);
         if (!(w > tw[KD - 1])) continue;
@@ -3926,9 +3997,22 @@ export class People {
     // Each domain's knowledge as the step found it (each cell's copying reads the others' before theirs).
     const oP = this.zOld || (this.zOld = new Float64Array(nL)), oL = this.zOldL || (this.zOldL = new Float64Array(nL));
     oP.set(ZP); oL.set(ZL);
-    const dens = d => { const r = Ntot[d] / H.area[d]; return r / (r + P.RHO_COPY); };
+    const densArr = this.kDens || (this.kDens = new Float64Array(nL));
+    const paceArr = this.kPace || (this.kPace = new Float64Array(nL));
+    const mPsi = this.kMPsi || (this.kMPsi = new Float64Array(nL));
+    const rhoCopy = P.RHO_COPY, invV0 = 1 / P.V0, area = H.area, rv = this.pol.rv, psi = P.PSI;
+    for (let c = 0; c < nL; c++) {
+      if (Ntot[c] > 0) {
+        const r = Ntot[c] / area[c];
+        densArr[c] = r / (r + rhoCopy);
+        paceArr[c] = this.speed(oL[c]) * invV0;
+        mPsi[c] = Math.pow(M[c], psi) * rv[c];
+      } else { densArr[c] = 0; paceArr[c] = 0; mPsi[c] = 0; }
+    }
     let rate = 0;
     const sL = this.sLe;
+    const offE = E.off, nbE = E.nb, hopE = E.hop, kmE = E.km, slopeE = E.slope;
+    const invReach = reach > 0 ? 1 / reach : 0;
     for (const [Z, zo, mZ, luckC, wW, cT, base] of [[ZP, oP, rt && rt.mZ, this.luckC, P.W_WORK_P, P.C_TRADE, true], [ZL, oL, rt && rt.mZL, this.luckL, P.W_WORK, P.C_TRADE_L, false]]) {
       for (let c = 0; c < nL; c++) {
         if (!(N[c] > 0)) continue;
@@ -3942,24 +4026,25 @@ export class People {
         let wsum = 0, up = 0;
         // c's own share of `apart` (its schooling) and of `copyW` (its texts), once for its neighbours.
         const oc = base ? sig((oL[c] - P.Z_ABS) / P.W_ABS) : 0, kc = base ? 0 : ids.copyK(c);
-        for (let o = E.off[c]; o < E.off[c + 1]; o++) {
-          const d = E.nb[o];
+        for (let o = offE[c], oe = offE[c + 1]; o < oe; o++) {
+          const d = nbE[o];
           if (!(Ntot[d] > 0)) continue;
           const zd = zo[d];
-          if (zd <= z0) { wsum += E.hop[o] ? 0 : E.slope[o]; continue; }
-          const e = E.hop[o] ? (reach > 0 ? Math.exp(-E.km[o] / reach) : 0) : E.slope[o];
+          if (zd <= z0) { if (!hopE[o]) wsum += slopeE[o]; continue; }
+          const e = hopE[o] ? (invReach > 0 ? Math.exp(-kmE[o] * invReach) : 0) : slopeE[o];
+          if (!(e > 0)) continue;
           // Learning's texts need a shared language (src/engine/peoples.js); production's tacit copying
           // doesn't, but industry's techniques, tied to its works, cross borders and peoples slowly
           // (`apart`), as far as the neighbour's are industry's.
           const gI = base ? this.ind[d] : 0;
-          up += e * dens(d) * (zd - z0) * (base ? (gI > 1e-3 ? 1 - gI * (1 - this.apart(c, d, oc)) : 1) : ids.copyW(c, d, kc)); wsum += e;
+          up += e * densArr[d] * (zd - z0) * (base ? (gI > 1e-3 ? 1 - gI * (1 - this.apart(c, d, oc)) : 1) : ids.copyW(c, d, kc)); wsum += e;
         }
-        const pace = this.speed(oL[c]) / P.V0, copy = P.COPY * pace * dens(c);
+        const pace = paceArr[c], copy = P.COPY * pace * densArr[c];
         const luck = luckC ? 1 + (luckC[c] - 1) * sig((z0 - P.Z_LUCK0) / 0.25) : 1;   // settled peoples' luck (the foragers' tip is the mean field's)
         const bound = base ? sig((P.D_BASE - (z0 - oL[c])) / P.W_BASE) : 1;   // production's epistemic base
         const share = 2 * (base ? 1 - sL[c] : sL[c]);   // the domain's share of the place's ideas (TILT)
-        let z = z0 * eL + gain * Math.pow(M[c], P.PSI) * share * fL * luck * bound * this.pol.rv[c];
-        if (wsum > 0) z += (1 - Math.exp(-copy * dt)) * up / wsum;
+        let z = z0 * eL + gain * mPsi[c] * share * fL * luck * bound;
+        if (wsum > 0 && up > 0) z += (1 - Math.exp(-copy * dt)) * up / wsum;
         // And from the markets met by trade (src/engine/routes.js), as far as life goes through markets.
         if (rt) { const tu = rt.tau(c); if (tu > 0) { const g = rt.gap(rt.marketOf[c], z0, mZ); if (g > 0) z += (1 - Math.exp(-cT * tu * P.COPY * pace * dt)) * g; } }
         Z[c] = z = Math.min(z, P.Z_SAT);
@@ -3995,27 +4080,33 @@ export class People {
         for (let j = 0; j < 6; j++) this.luckW[6 * c + j] /= Math.sqrt(s2);
       }
     }
-    const s = P.SIG_LUCK, I = this.luckI, W = this.luckW;
+    const s = P.SIG_LUCK, I = this.luckI, W = this.luckW, Ntot = this.Ntot, halfS2 = 0.5 * s * s;
     for (const F of this.luckF) {
       // The domain's frontier's advance since the last step renews its amplitudes.
       let zf = 0;
-      for (let c = 0; c < nL; c++) if (this.Ntot[c] > 0 && F.z[c] > zf) zf = F.z[c];
+      for (let c = 0; c < nL; c++) if (Ntot[c] > 0 && F.z[c] > zf) zf = F.z[c];
       const dz = F.zf === null ? 0 : Math.max(0, zf - F.zf);
       F.zf = F.zf === null ? zf : Math.max(F.zf, zf);
+      const dirty = dz > 0 || !F.raw || F.sig !== s;
       if (dz > 0) {
         const e = Math.exp(-dz / P.Z_LUCK), q = Math.sqrt(1 - e * e), A = F.A;
         for (let k = 0; k < A.length; k++) A[k] = A[k] * e + q * F.r.normal();
       }
-      const A = F.A, out = F.out;
-      let sw = 0, sn = 0;
-      for (let c = 0; c < nL; c++) {
-        let xi = 0;
-        for (let j = 0; j < 6; j++) xi += A[I[6 * c + j]] * W[6 * c + j];
-        out[c] = Math.exp(s * xi - 0.5 * s * s);
-        if (this.Ntot[c] > 0) { sw += this.Ntot[c] * out[c]; sn += this.Ntot[c]; }
+      const raw = F.raw || (F.raw = new Float64Array(nL)), out = F.out;
+      if (dirty) {
+        const A = F.A;
+        for (let c = 0; c < nL; c++) {
+          const o = 6 * c;
+          const xi = A[I[o]] * W[o] + A[I[o + 1]] * W[o + 1] + A[I[o + 2]] * W[o + 2] + A[I[o + 3]] * W[o + 3] + A[I[o + 4]] * W[o + 4] + A[I[o + 5]] * W[o + 5];
+          raw[c] = Math.exp(s * xi - halfS2);
+        }
+        F.sig = s;
       }
+      let sw = 0, sn = 0;
+      for (let c = 0; c < nL; c++) { const nc = Ntot[c]; if (nc > 0) { sw += nc * raw[c]; sn += nc; } }
       // Its mean over the world's people one at every step, so luck moves the ideas about and adds none.
-      if (sw > 0) { const k = sn / sw; for (let c = 0; c < nL; c++) out[c] *= k; }
+      const k = sw > 0 ? sn / sw : 1;
+      for (let c = 0; c < nL; c++) out[c] = raw[c] * k;
     }
   }
 
@@ -4076,7 +4167,10 @@ export class People {
     }
     // Spread and growth within cells. Fields no one works go back to the wild over T_WILD (they
     // had stood as they were: the fields outlasted the sea after Earth emptied).
-    const f0 = Float32Array.from(f), p0 = Int16Array.from(pkg), wild = Math.exp(-dt / P.T_WILD);
+    const f0 = this.f0 && this.f0.length === nL ? this.f0 : (this.f0 = new Float32Array(nL));
+    const p0 = this.p0 && this.p0.length === nL ? this.p0 : (this.p0 = new Int16Array(nL));
+    f0.set(f); p0.set(pkg);
+    const wild = Math.exp(-dt / P.T_WILD), zIndLo = P.Z_IND - 10, eBase = Math.exp(Math.min(50, P.R_ADOPT * dt));
     const take = s => Math.min(1, s * (1 + P.S_HALF) / (s + P.S_HALF));
     for (let c = 0; c < nL; c++) {
       // Farmers clear land next to their own, an empty cell's too (the Nile's valley had no foragers to
@@ -4114,7 +4208,7 @@ export class People {
       }
       // Past industry, crops travel with its pace (the colonists' wheat and cattle reached the
       // pampas and the prairies within decades; synthesis): the uptake and the clearing × `pace`.
-      const pace = 1 + (softMin(this.speed(zk) / P.V0, P.IND_PACE, 4) - 1) * sig((zk - P.Z_IND) / 0.5);
+      const pace = zk > zIndLo ? 1 + (softMin(this.speed(zk) / P.V0, P.IND_PACE, 4) - 1) * sig((zk - P.Z_IND) / 0.5) : 1;
       if (bestQ >= 0 && this.rng.uniform() < 1 - Math.exp(-P.C_PKG * know * rate * pace * dt)) { pkg[c] = bestQ; this.pkgT[c] = this.t; s0 = this.suit(bestQ, c); this.tame(c, this.packages[bestQ].anim || 0); }
       if (pkg[c] < 0) continue;
       // Logistic toward the arable land the crop is worth farming on, exactly (the live planet's
@@ -4133,7 +4227,7 @@ export class People {
         seedIn += (E.hop[o] ? 0.3 * Math.exp(-E.km[o] / Math.max(this.seaReach(zc[d]), 1e-9)) : E.slope[o]) * (f0[d] - f0[c]);
       }
       const fs = Math.max(f0[c], Math.min(tgt, f0[c] + P.C_FARM * know * s0 * seedIn * pace * dt));
-      const e = Math.exp(Math.min(50, P.R_ADOPT * Math.min(pace, P.CLEAR_PACE) * dt));
+      const e = pace === 1 ? eBase : Math.exp(Math.min(50, P.R_ADOPT * Math.min(pace, P.CLEAR_PACE) * dt));
       f[c] = tgt > 1e-9 ? (fs > 0 ? tgt * fs * e / (tgt + fs * (e - 1)) : 0) : fs / e;
     }
     // Animals pass by contact among people who know farming, and onto empty land next to them, as
@@ -4395,19 +4489,26 @@ export class People {
     const dP = this.dlvP || (this.dlvP = new Float32Array(nL * KPOL)), cP = this.capP || (this.capP = new Int32Array(nL * KPOL)), kP = this.kP || (this.kP = new Int32Array(nL * KPOL)), pol = this.pol;
     const tP = this.tribP || (this.tribP = new Float32Array(nL)), tC = this.tribC || (this.tribC = new Int32Array(nL)), kT = this.tribKk || (this.tribKk = new Int32Array(nL));
     dl.fill(0); dn.fill(0); dP.fill(0); cP.fill(-1); kP.fill(-1); tP.fill(0); tC.fill(-1); kT.fill(-1);
-    const mo = rt.marketOf, cost = new Float64Array(top.length), wk = new Float64Array(top.length), far = new Map();
+    const mo = rt.marketOf, nTop = top.length, cost = new Float64Array(nTop), wk = new Float64Array(nTop), far = new Map();
+    const topMo = new Int32Array(nTop), topInd = new Float64Array(nTop), topNv = new Float64Array(nTop);
     const nv = this.navBuf || (this.navBuf = new Float64Array(nL));
     for (let c = 0; c < nL; c++) nv[c] = zc ? this.nav(zc[c]) : 0;
+    for (let k = 0; k < nTop; k++) { const c = top[k]; topMo[k] = mo[c]; topInd[k] = ind[c]; topNv[k] = nv[c]; }
+    const RS = rt.R ? rt.R.S : null, nm = rt.nm, nuMin = rt.C ? rt.C.NU_MIN : 1e-4, rho = rt.rho, rhoDraw = rt.rhoDraw;
+    const cost2 = this.cost2 || (this.cost2 = new Float64Array(rt.C.M_CATCH + 1));
     for (let d = 0; d < nL; d++) {
       if (!(u[d] > 0)) continue;
-      const r = rt.reach(zc ? zc[d] : 0), ll = P.K_LOSS * r, s = ind[d], md = mo[d], nd = nv[d];
+      const r = rt.reach(zc ? zc[d] : 0), ll = P.K_LOSS * r, invLL = 1 / ll, cutLL = 16 * ll;
+      const denomNat = P.C_NAT0 + P.K_NAT * r, invNat = 1 / denomNat, cutNat = 16 * denomNat;
+      const s = ind[d], md = mo[d], nd = nv[d], rowMd = md * nm;
       // The country's scale: to the largest cities over the markets' routes (the ocean's legs by the
       // more navigating end, steam's by the more industrial: Routes.between).
       let Zn = 0;
-      for (let k = 0; k < top.length; k++) {
-        const c = top[k], mc = mo[c], sc = Math.max(s, ind[c]);
-        const x = rt.between(md, mc, Math.max(nd, nv[c]), sc, ll);
-        cost[k] = x; wk[k] = Wn[k] * Math.exp(-x / (P.C_NAT0 + P.K_NAT * r)); Zn += wk[k];
+      for (let k = 0; k < nTop; k++) {
+        const mc = topMo[k], v = nd > topNv[k] ? nd : topNv[k], sc = s > topInd[k] ? s : topInd[k];
+        const x = md === mc ? 0 : (RS && v <= nuMin && sc <= 1e-6 ? RS[rowMd + mc] : rt.between(md, mc, v, sc, ll));
+        cost[k] = x;
+        if (x < cutNat) { const w = Wn[k] * Math.exp(-x * invNat); wk[k] = w; Zn += w; } else wk[k] = 0;
       }
       // A state's share of it to its capitals (src/engine/polities.js), what it administers as tax and the
       // rest as its vassals' tribute (Polities.take: one flow), the rest of the vassals' share kept in the
@@ -4419,30 +4520,61 @@ export class People {
       if (h > 0) for (let j = 0; j < KPOL; j++) {
         const k = pol.id[KPOL * d + j];
         if (k < 0) break;
-        const c = pol.list[k].cap, mc = mo[c], sc = Math.max(s, ind[c]), sh = nat * Math.min(1, pol.s[KPOL * d + j] / pol.d[d]), tk = pol.take(k);
-        const x = rt.between(md, mc, Math.max(nd, nv[c]), sc, ll), y = sh * tk * pay * Math.exp(-x / ll);
+        const c = pol.list[k].cap, mc = mo[c], sc = s > ind[c] ? s : ind[c], v = nd > nv[c] ? nd : nv[c];
+        const sh = nat * Math.min(1, pol.s[KPOL * d + j] / pol.d[d]), tk = pol.take(k);
+        const x = md === mc ? 0 : (RS && v <= nuMin && sc <= 1e-6 ? RS[rowMd + mc] : rt.between(md, mc, v, sc, ll));
+        const y = x < cutLL ? sh * tk * pay * Math.exp(-x * invLL) : 0;
         kept += sh * (1 - tk); taken += sh * tk;
         dP[KPOL * d + j] = y; cP[KPOL * d + j] = c; kP[KPOL * d + j] = k;
-        if (mc !== md && q * y > 0 && rt.rho[mc * rt.nm + md] < rt.rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * y); }
+        if (mc !== md && q * y > 0 && rho[mc * nm + md] < rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * y); }
       }
       if (tau > 0 && taken > 0) {
-        const c = pol.list[kt].cap, mc = mo[c], sc = Math.max(s, ind[c]);
-        const x = rt.between(md, mc, Math.max(nd, nv[c]), sc, ll), y = tau * taken * Math.exp(-x / ll);
+        const c = pol.list[kt].cap, mc = mo[c], sc = s > ind[c] ? s : ind[c], v = nd > nv[c] ? nd : nv[c];
+        const x = md === mc ? 0 : (RS && v <= nuMin && sc <= 1e-6 ? RS[rowMd + mc] : rt.between(md, mc, v, sc, ll));
+        const y = x < cutLL ? tau * taken * Math.exp(-x * invLL) : 0;
         tP[d] = y; tC[d] = c; kT[d] = kt;
-        if (mc !== md && q * y > 0 && rt.rho[mc * rt.nm + md] < rt.rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * y); }
+        if (mc !== md && q * y > 0 && rho[mc * nm + md] < rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * y); }
       }
-      if (natG > 0) for (let k = 0; k < top.length; k++) {
-        const x = natG * pay * wk[k] / Zn * Math.exp(-cost[k] / ll);
-        dn[d * K + k] = x;
-        const mc = mo[top[k]];
-        if (mc !== md && q * x > 0 && rt.rho[mc * rt.nm + md] < rt.rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * x); }
+      if (natG > 0) {
+        const fac = natG * pay / Zn, dK = d * K;
+        for (let k = 0; k < nTop; k++) {
+          const w = wk[k];
+          if (!(w > 0) || cost[k] >= cutLL) continue;
+          const x = fac * w * Math.exp(-cost[k] * invLL);
+          dn[dK + k] = x;
+          const mc = topMo[k];
+          if (mc !== md && q * x > 0 && rho[mc * nm + md] < rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * x); }
+        }
       }
       // The region's: over the catchment by the local routes (their works on each edge, Routes.catchments).
       let Z = 0;
-      const cost2 = this.cost2 || (this.cost2 = new Float64Array(rt.C.M_CATCH + 1));
-      for (let k = off[d]; k < off[d + 1]; k++) { const x = (1 - s) * cS[k] + s * cI[k], w = Wt[idx[k]] * Math.exp(-x / (P.C_CITY0 + P.K_CITY * r)); cost2[k - off[d]] = x; dl[k] = w; Z += w; }
+      const denomCity = P.C_CITY0 + P.K_CITY * r, invCity = 1 / denomCity, cutCity = 16 * denomCity;
+      const o0 = off[d], o1 = off[d + 1];
+      let oEnd = o1;
+      if (s === 0) {
+        for (let k = o0; k < o1; k++) {
+          const x = cS[k];
+          if (x > cutCity) { oEnd = k; break; }
+          const w = Wt[idx[k]] * Math.exp(-x * invCity);
+          cost2[k - o0] = x; dl[k] = w; Z += w;
+        }
+      } else {
+        const s1 = 1 - s;
+        for (let k = o0; k < o1; k++) {
+          const x = s1 * cS[k] + s * cI[k];
+          if (x > cutCity) { cost2[k - o0] = x; dl[k] = 0; continue; }
+          const w = Wt[idx[k]] * Math.exp(-x * invCity);
+          cost2[k - o0] = x; dl[k] = w; Z += w;
+        }
+      }
       const rg = 1 - nat + kept;
-      for (let k = off[d]; k < off[d + 1]; k++) { const x = cost2[k - off[d]]; dl[k] = Z > 0 ? rg * dl[k] / Z * Math.exp(-x / ll) : k === off[d] ? rg : 0; }
+      if (Z > 0) {
+        const rgZ = rg / Z;
+        for (let k = o0; k < oEnd; k++) {
+          const w = dl[k], x = cost2[k - o0];
+          dl[k] = w > 0 && x < cutLL ? rgZ * w * Math.exp(-x * invLL) : 0;
+        }
+      } else if (o0 < o1) dl[o0] = rg;
     }
     rt.feedFlows = [...far].map(([key, q]) => [Math.floor(key / 65536), key % 65536, q]).sort((a, b) => b[2] - a[2]).slice(0, rt.C.N_FLOW);
   }

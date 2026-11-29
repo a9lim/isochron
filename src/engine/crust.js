@@ -17,10 +17,15 @@ export const FREEBOARD = 2.5;              // km: how far today's sea stands ove
  * The shape is the GDH1 fit's (Stein and Stein 1992; constants from memory,
  * check before citing): 0.365√t to 20 Myr, then 3.051 − 2.473 e^(−0.0278 t).
  */
+const SUB_STEP = 0.2, SUB_INV = 5, SUB_N = 2001; // age 20..420 Myr
+const SUB_TAB = Float64Array.from({ length: SUB_N }, (_, k) => 3.051 - 2.473 * Math.exp(-0.0278 * (20 + k * SUB_STEP)));
 export function subsidence(age) {
   if (age <= 0) return 0;
   if (age < 20) return 0.365 * Math.sqrt(age);
-  return 3.051 - 2.473 * Math.exp(-0.0278 * age);
+  const x = (age - 20) * SUB_INV;
+  if (x >= SUB_N - 1) return 3.051 - 2.473 * Math.exp(-0.0278 * age);
+  const k = x | 0;
+  return SUB_TAB[k] + (SUB_TAB[k + 1] - SUB_TAB[k]) * (x - k);
 }
 
 /** Elevation on the isostatic datum (km). */
@@ -44,21 +49,43 @@ export function oceanVolume(grid, elev, s) {
  */
 export function solveSeaLevel(grid, elev, volume, guess = null, excl = null) {
   const n = grid.n, area = grid.area;
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < n; i++) { if (elev[i] < lo) lo = elev[i]; if (elev[i] > hi) hi = elev[i]; }
-  hi += volume / (4 * Math.PI) + 1;
-  let s = guess != null && guess > lo && guess < hi ? guess : 0.5 * (lo + hi);
+  let lo = -Infinity, hi = Infinity, s;
+  const initBounds = () => {
+    lo = Infinity; hi = -Infinity;
+    for (let i = 0; i < n; i++) { const e = elev[i]; if (e < lo) lo = e; if (e > hi) hi = e; }
+    hi += volume / (4 * Math.PI) + 1;
+  };
+  if (guess != null && Number.isFinite(guess)) {
+    s = guess;
+  } else {
+    initBounds();
+    s = 0.5 * (lo + hi);
+  }
+  const vTol = 1e-9 * volume;
   for (let it = 0; it < 60; it++) {
     let v = 0, a = 0;
-    if (excl) { for (let i = 0; i < n; i++) { const d = s - elev[i]; if (d > 0 && !excl[i]) { v += d * area[i]; a += area[i]; } } }
-    else for (let i = 0; i < n; i++) { const d = s - elev[i]; if (d > 0) { v += d * area[i]; a += area[i]; } }
+    if (excl) {
+      for (let i = 0; i < n; i++) { const d = s - elev[i]; if (d > 0 && !excl[i]) { const ai = area[i]; v += d * ai; a += ai; } }
+    } else {
+      for (let i = 0; i < n; i++) { const d = s - elev[i]; if (d > 0) { const ai = area[i]; v += d * ai; a += ai; } }
+    }
     const r = v - volume;
-    if (Math.abs(r) <= 1e-12 * volume) break;
+    if (r >= -vTol && r <= vTol) break;
     if (r > 0) hi = s; else lo = s;
-    let next = a > 0 ? s - r / a : 0.5 * (lo + hi);
-    if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
-    if (Math.abs(next - s) < 1e-9) { s = next; break; }
+    let next;
+    if (a > 0) {
+      next = s - r / a;
+      if (!(next > lo && next < hi)) {
+        if (!Number.isFinite(lo) || !Number.isFinite(hi)) initBounds();
+        next = 0.5 * (lo + hi);
+      }
+    } else {
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) initBounds();
+      next = 0.5 * (lo + hi);
+    }
+    const ds = next - s;
     s = next;
+    if (ds > -1e-6 && ds < 1e-6) break;
   }
   return s;
 }

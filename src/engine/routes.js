@@ -83,28 +83,32 @@ export const ROUTES = {
   N_FLOW: 600, D_DRAW: 1000,       // the largest flows drawn, between markets at least D_DRAW km apart (the long-distance trade: a neighbour's exchange drew the grid)
 };
 
-// A binary heap of (key, node) with lazy deletion.
+// A 4-ary min-heap of (key, node) with lazy deletion.
 export class Heap {
   constructor(cap) { this.k = new Float64Array(cap + 1); this.v = new Int32Array(cap + 1); this.n = 0; }
   push(key, v) {
     let i = this.n++;
     const K = this.k, V = this.v;
-    while (i > 0) { const p = (i - 1) >> 1; if (K[p] <= key) break; K[i] = K[p]; V[i] = V[p]; i = p; }
+    while (i > 0) { const p = (i - 1) >> 2; if (K[p] <= key) break; K[i] = K[p]; V[i] = V[p]; i = p; }
     K[i] = key; V[i] = v;
   }
   pop() {   // returns the node; its key in this.top
     const K = this.k, V = this.v, n = --this.n, top = V[0];
     this.top = K[0];
-    const key = K[n], v = V[n];
-    let i = 0;
-    for (;;) {
-      let c = 2 * i + 1;
-      if (c >= n) break;
-      if (c + 1 < n && K[c + 1] < K[c]) c++;
-      if (K[c] >= key) break;
-      K[i] = K[c]; V[i] = V[c]; i = c;
+    if (n > 0) {
+      const key = K[n], v = V[n];
+      let i = 0;
+      for (;;) {
+        const c0 = (i << 2) + 1;
+        if (c0 >= n) break;
+        let c = c0, ck = K[c0];
+        const end = c0 + 4 < n ? c0 + 4 : n;
+        for (let q = c0 + 1; q < end; q++) if (K[q] < ck) { ck = K[q]; c = q; }
+        if (ck >= key) break;
+        K[i] = ck; V[i] = V[c]; i = c;
+      }
+      K[i] = key; V[i] = v;
     }
-    K[i] = key; V[i] = v;
     return top;
   }
 }
@@ -131,10 +135,46 @@ export function dijkstra(g, cost, src, dist, pred, heap, owner = null, own = nul
  * paths into its row of pred (n each) and its costs to every market into its row of D (nm each).
  */
 export function layerCells(x, a, b) {
-  const { off, nbr, cost, mk, D, pred, n, nm } = x, g = { nbrOff: off, nbr }, dist = new Float64Array(n), heap = new Heap(off[n] + n + 1);
+  const { off, nbr, cost, mk, D, pred, n, nm } = x;
+  const dist = new Float64Array(n), cap = off[n] + n + 1, K = new Float64Array(cap), V = new Int32Array(cap);
   for (let s = a; s < b; s++) {
-    dijkstra(g, cost, mk[s], dist, pred.subarray(s * n, (s + 1) * n), heap);
-    for (let t = 0; t < nm; t++) D[s * nm + t] = dist[mk[t]];
+    const src = mk[s], prOff = s * n;
+    dist.fill(Infinity);
+    pred.fill(65535, prOff, prOff + n);
+    dist[src] = 0;
+    K[0] = 0; V[0] = src;
+    let hn = 1;
+    while (hn > 0) {
+      const u = V[0], d = K[0];
+      hn--;
+      if (hn > 0) {
+        const lk = K[hn], lv = V[hn];
+        let i = 0;
+        for (;;) {
+          const c0 = (i << 2) + 1;
+          if (c0 >= hn) break;
+          let c = c0, ck = K[c0];
+          const end = c0 + 4 < hn ? c0 + 4 : hn;
+          for (let q = c0 + 1; q < end; q++) if (K[q] < ck) { ck = K[q]; c = q; }
+          if (ck >= lk) break;
+          K[i] = ck; V[i] = V[c]; i = c;
+        }
+        K[i] = lk; V[i] = lv;
+      }
+      if (d > dist[u]) continue;
+      for (let o = off[u], oe = off[u + 1]; o < oe; o++) {
+        const w = nbr[o], nd = d + cost[o];
+        if (nd < dist[w]) {
+          dist[w] = nd;
+          pred[prOff + w] = u;
+          let i = hn++;
+          while (i > 0) { const p = (i - 1) >> 2; if (K[p] <= nd) break; K[i] = K[p]; V[i] = V[p]; i = p; }
+          K[i] = nd; V[i] = w;
+        }
+      }
+    }
+    const row = s * nm;
+    for (let t = 0; t < nm; t++) D[row + t] = dist[mk[t]];
   }
 }
 
@@ -423,8 +463,9 @@ export class Routes {
    */
   catchments(f) {
     const C = this.C, pp = this.pp, E = pp.E, H = pp.H, nL = pp.nL, cells = pp.cells, P = pp.P;
-    const off = new Int32Array(nL + 1), idx = [], cS = [], cI = [];
-    const dist = new Float64Array(nL).fill(Infinity), seen = new Int32Array(nL).fill(-1), heap = new Heap(200 * C.M_CATCH + 64);
+    const off = new Int32Array(nL + 1), maxCatch = C.M_CATCH, cCatch = C.C_CATCH;
+    const idx = new Int32Array(nL * maxCatch), cS = new Float32Array(nL * maxCatch), cI = new Float32Array(nL * maxCatch);
+    const dist = new Float64Array(nL), seen = new Int32Array(nL).fill(-1), heap = new Heap(200 * maxCatch + 64);
     const Q = c => f.discharge[cells[c]];
     // Each cell's works: roads' built share, the land canals water, railways'.
     const rd = new Float32Array(nL), cn = new Float32Array(nL), rl = new Float32Array(nL), lc = [0, 0];
@@ -442,27 +483,29 @@ export class Routes {
         eS[o] = lc[0]; eI[o] = lc[1];
       }
     }
-    const dI = new Float64Array(nL);
+    const dI = new Float64Array(nL), done = new Int32Array(nL).fill(-1);
+    const offE = E.off, nbE = E.nb;
+    let outLen = 0;
     for (let a = 0; a < nL; a++) {
       heap.n = 0; dist[a] = 0; dI[a] = 0; seen[a] = a; heap.push(0, a);
-      const got = [];
-      while (heap.n && got.length < C.M_CATCH) {
+      let cnt = 0;
+      while (heap.n && cnt < maxCatch) {
         const u = heap.pop(), d = heap.top;
-        if (d > dist[u] || d > C.C_CATCH) continue;
-        if (got.includes(u)) continue;
-        got.push(u);
-        for (let o = E.off[u]; o < E.off[u + 1]; o++) {
-          const v = E.nb[o], nd = d + eS[o];
-          if (seen[v] !== a) { seen[v] = a; dist[v] = Infinity; }
-          if (nd < dist[v]) { dist[v] = nd; dI[v] = dI[u] + eI[o]; heap.push(nd, v); }
+        if (d > cCatch) break;
+        if (d > dist[u] || done[u] === a) continue;
+        done[u] = a;
+        idx[outLen] = u; cS[outLen] = d; cI[outLen] = dI[u]; outLen++; cnt++;
+        const diu = dI[u];
+        for (let o = offE[u], oe = offE[u + 1]; o < oe; o++) {
+          const v = nbE[o], nd = d + eS[o];
+          if (nd > cCatch) continue;
+          if (seen[v] !== a) { seen[v] = a; dist[v] = nd; dI[v] = diu + eI[o]; heap.push(nd, v); }
+          else if (nd < dist[v]) { dist[v] = nd; dI[v] = diu + eI[o]; heap.push(nd, v); }
         }
       }
-      for (const v of got) { idx.push(v); cS.push(dist[v]); cI.push(dI[v]); }
-      off[a + 1] = idx.length;
-      for (const v of got) seen[v] = -1;
-      seen[a] = -1;
+      off[a + 1] = outLen;
     }
-    this.catch = { off, idx: Int32Array.from(idx), cS: Float32Array.from(cS), cI: Float32Array.from(cI) };
+    this.catch = { off, idx: idx.subarray(0, outLen).slice(), cS: cS.subarray(0, outLen).slice(), cI: cI.subarray(0, outLen).slice() };
     this.edgeS = eS; this.edgeI = eI;   // the local routes' costs, each directed edge of the people's graph (a herders' state's riders: Polities.ridden)
   }
 
@@ -484,12 +527,13 @@ export class Routes {
    */
   between(a, b, nu, sI, L) {
     if (a === b) return 0;
-    let x = this.cost(a, b, 'S');
+    const o = a * this.nm + b;
+    let x = this.R.S[o];
     if (nu > this.C.NU_MIN) {
-      const y = this.cost(a, b, 'O'), m = Math.min(x, y);
+      const y = (this.oc || this.ocean()).R[o], m = x < y ? x : y;
       x = m - L * Math.log((1 - nu) * Math.exp(-(x - m) / L) + nu * Math.exp(-(y - m) / L));
     }
-    return sI > 1e-6 ? (1 - sI) * x + sI * this.cost(a, b, 'I') : x;
+    return sI > 1e-6 ? (1 - sI) * x + sI * (this.st || this.steam()).R[o] : x;
   }
 
   /**
@@ -499,13 +543,13 @@ export class Routes {
    */
   years(a, b, nu, sI, L) {
     if (a === b) return 0;
-    const C = this.C, y = 86.4 * 365.25, cS = this.cost(a, b, 'S');
+    const C = this.C, o = a * this.nm + b, y = 86.4 * 365.25, cS = this.R.S[o];
     let t = cS / (C.V_COAST * y);
     if (nu > C.NU_MIN) {
-      const cO = this.cost(a, b, 'O'), m = Math.min(cS, cO), wS = (1 - nu) * Math.exp(-(cS - m) / L), wO = nu * Math.exp(-(cO - m) / L);
+      const cO = (this.oc || this.ocean()).R[o], m = cS < cO ? cS : cO, wS = (1 - nu) * Math.exp(-(cS - m) / L), wO = nu * Math.exp(-(cO - m) / L);
       t = (wS * t + wO * cO / (C.V_SHIP * y)) / (wS + wO);
     }
-    return sI > 1e-6 ? (1 - sI) * t + sI * this.cost(a, b, 'I') / (C.V_STEAM * y) : t;
+    return sI > 1e-6 ? (1 - sI) * t + sI * (this.st || this.steam()).R[o] / (C.V_STEAM * y) : t;
   }
 
   /**
@@ -513,7 +557,7 @@ export class Routes {
    * the states survey's empires): the ocean's layer read (navigation has come) and the coasting craft's way
    * OPEN_X dearer than the ocean-going ship's.
    */
-  oceanic(a, b) { return !!this.oc && a !== b && this.cost(a, b, 'S') > OPEN_X * this.cost(a, b, 'O'); }
+  oceanic(a, b) { if (!this.oc || a === b) return false; const o = a * this.nm + b; return this.R.S[o] > OPEN_X * this.oc.R[o]; }
 
   /** The nodes from market a's node to node `to` along a layer's path, `to` first. */
   path(a, to, L = 'S') {
@@ -574,21 +618,43 @@ export class Routes {
     const pp2 = this.ppart && this.ppart.k.length === nm * C.K_PATH ? this.ppart : (this.ppart = { k: new Int32Array(nm * C.K_PATH), w: new Float32Array(nm * C.K_PATH) });
     part.k.fill(-1); part.w.fill(0); pp2.k.fill(-1); pp2.w.fill(0);
     // The kernel, symmetric, once a pair.
-    const KM = this.KM && this.KM.length >= na * na ? this.KM : (this.KM = new Float32Array(na * na)), RS = this.R.S, ids = pp.ids;
+    const KM = this.KM && this.KM.length >= na * na ? this.KM : (this.KM = new Float32Array(na * na)), RS = this.R.S, ids = pp.ids, pol = pp.pol, nuMin = C.NU_MIN;
     let RI = null, RO = null;   // the steam's, where a pair has industry; the ocean's, where it navigates
     for (let x = 0; x < na; x++) {
-      const i = act[x], ri = reach[x], si = S[i], ni = nu[i];
-      KM[x * na + x] = 1;
+      const i = act[x], ri = reach[x], si = S[i], ni = nu[i], li = lead[i], rowI = i * nm, xna = x * na;
+      KM[xna + x] = 1;
       for (let y = x + 1; y < na; y++) {
-        const j = act[y], r = ri > reach[y] ? ri : reach[y], s = si > S[j] ? si : S[j], o = i * nm + j, v = ni > nu[j] ? ni : nu[j];
-        // The sail's: the coasting craft's kernel and the ocean-going ship's, mixed by the pair's navigation.
-        let ks = r > 0 && s < 1 - 1e-6 ? Math.exp(-RS[o] / r) : 0;
-        if (v > C.NU_MIN && r > 0 && s < 1 - 1e-6) ks = (1 - v) * ks + v * Math.exp(-(RO || (RO = this.R.O))[o] / r);
-        const k0 = !(r > 0) ? 0 : s < 1e-6 ? ks : s > 1 - 1e-6 ? Math.exp(-(RI || (RI = this.R.I))[o] / r) : (1 - s) * ks + s * Math.exp(-(RI || (RI = this.R.I))[o] / r);
-        // A common language eases trade (src/engine/peoples.js, `tradeW`).
-        // And a border between their towns' states (src/engine/polities.js, `border`).
-        const k = ids && k0 > 0 && lead[i] >= 0 && lead[j] >= 0 ? k0 * ids.tradeW(lead[i], lead[j]) * (pp.pol ? pp.pol.border(lead[i], lead[j]) : 1) : k0;
-        KM[x * na + y] = KM[y * na + x] = k;
+        const j = act[y], r = ri > reach[y] ? ri : reach[y], s = si > S[j] ? si : S[j], o = rowI + j, v = ni > nu[j] ? ni : nu[j];
+        let k0 = 0;
+        if (r > 0) {
+          const cut = 18 * r;
+          if (s < 1e-6 && v <= nuMin) {
+            const rs = RS[o];
+            if (rs < cut) k0 = Math.exp(-rs / r);
+          } else if (s < 1 - 1e-6) {
+            const rs = RS[o];
+            let ks = rs < cut ? Math.exp(-rs / r) : 0;
+            if (v > nuMin) {
+              const ro = (RO || (RO = this.R.O))[o];
+              ks = (1 - v) * ks + (ro < cut ? v * Math.exp(-ro / r) : 0);
+            }
+            if (s < 1e-6) k0 = ks;
+            else {
+              const rii = (RI || (RI = this.R.I))[o];
+              k0 = (1 - s) * ks + (rii < cut ? s * Math.exp(-rii / r) : 0);
+            }
+          } else {
+            const rii = (RI || (RI = this.R.I))[o];
+            if (rii < cut) k0 = Math.exp(-rii / r);
+          }
+        }
+        // A common language eases trade (src/engine/peoples.js, `tradeW`), and a border cuts it.
+        let k = k0;
+        if (k0 > 1e-7 && ids && li >= 0) {
+          const lj = lead[j];
+          if (lj >= 0) k = k0 * ids.tradeW(li, lj) * (pol ? pol.border(li, lj) : 1);
+        }
+        KM[xna + y] = KM[y * na + x] = k;
       }
     }
     // The largest N_FLOW flows, kept in a min-heap (q, i, j) as they come.
@@ -601,37 +667,52 @@ export class Routes {
       for (;;) { let c = 2 * k + 1; if (c >= nf) break; if (c + 1 < nf && fq[c + 1] < fq[c]) c++; if (fq[c] >= q) break; fq[k] = fq[c]; fi[k] = fi[c]; fj[k] = fj[c]; k = c; }
       fq[k] = q; fi[k] = i; fj[k] = j;
     };
+    W.fill(0);
+    const nMeet = this.mNMeet && this.mNMeet.length >= na ? this.mNMeet : (this.mNMeet = new Float64Array(na));
+    const nzY = this.mNzY && this.mNzY.length >= na ? this.mNzY : (this.mNzY = new Int32Array(na));
+    const nzK = this.mNzK && this.mNzK.length >= na ? this.mNzK : (this.mNzK = new Float32Array(na));
+    const nMeetC = C.N_MEET, KP = C.K_PART, KH = C.K_PATH, rho = this.rho, rhoDraw = this.rhoDraw;
+    const partK = part.k, partW = part.w, pp2K = pp2.k, pp2W = pp2.w;
+    for (let y = 0; y < na; y++) { const nj = N[act[y]]; nMeet[y] = nj / (nj + nMeetC); }
     for (let x = 0; x < na; x++) {
-      const i = act[x], kern = KM.subarray(x * na, (x + 1) * na);
-      let sF = 0, sN = 0;
-      for (let y = 0; y < na; y++) { const j = act[y]; sF += kern[y] * F[j]; sN += kern[y] * N[j]; }
-      let v2 = 0, cw = 0;
-      const row = i * nm;
+      const i = act[x], xna = x * na;
+      let sF = 0, nzN = 0;
       for (let y = 0; y < na; y++) {
-        const j = act[y], wj = sF > 0 ? kern[y] * F[j] / sF : (j === i ? 1 : 0), r = this.rho[row + j];
-        W[row + j] = wj; v2 += wj * wj * (1 - r * r); cw += wj * r;
-        if (j !== i && wj > 1e-4 && r < this.rhoDraw) keep((C.TAU_AG + (C.TAU_IND - C.TAU_AG) * S[i]) * wj * F[i], i, j);
+        const ky = KM[xna + y];
+        if (ky > 0) { nzY[nzN] = y; nzK[nzN] = ky; nzN++; sF += ky * F[act[y]]; }
       }
-      V[i] = v2 + cw * cw; Cv[i] = cw;
+      let v2 = 0, cw = 0;
+      const row = i * nm, invSF = sF > 0 ? 1 / sF : 0;
+      const flowMul = (C.TAU_AG + (C.TAU_IND - C.TAU_AG) * S[i]) * F[i];
+      if (sF > 0) {
+        for (let t = 0; t < nzN; t++) {
+          const j = act[nzY[t]], wj = nzK[t] * F[j] * invSF, r = rho[row + j];
+          W[row + j] = wj; v2 += wj * wj * (1 - r * r); cw += wj * r;
+          if (j !== i && wj > 1e-4 && r < rhoDraw) keep(flowMul * wj, i, j);
+        }
+        V[i] = v2 + cw * cw; Cv[i] = cw;
+      } else {
+        W[row + i] = 1; V[i] = 1; Cv[i] = 1;
+      }
       // The markets met most by trade, for knowledge and crops: each by its kernel × N/(N + N_MEET),
       // as much as a neighbour at most (an isolated market's few dear routes meet it little: shared
       // out among its partners, they had carried Eurasia's ideas to the Americas by the Aleutians).
       // And the K_PATH met most, for the pathogens' travellers (the same contact, a longer list).
-      const o = i * C.K_PART, o2 = i * C.K_PATH, KH = C.K_PATH;
-      for (let y = 0; y < na; y++) {
-        const j = act[y];
+      const o = i * KP, o2 = i * KH;
+      for (let t = 0; t < nzN; t++) {
+        const y = nzY[t], j = act[y];
         if (j === i) continue;
-        const cj = kern[y] * N[j] / (N[j] + C.N_MEET);
+        const cj = nzK[t] * nMeet[y];
         if (!(cj > 1e-5)) continue;
-        if (cj > pp2.w[o2 + KH - 1]) {
+        if (cj > pp2W[o2 + KH - 1]) {
           let q = KH - 1;
-          while (q > 0 && pp2.w[o2 + q - 1] < cj) { pp2.w[o2 + q] = pp2.w[o2 + q - 1]; pp2.k[o2 + q] = pp2.k[o2 + q - 1]; q--; }
-          pp2.w[o2 + q] = cj; pp2.k[o2 + q] = j;
+          while (q > 0 && pp2W[o2 + q - 1] < cj) { pp2W[o2 + q] = pp2W[o2 + q - 1]; pp2K[o2 + q] = pp2K[o2 + q - 1]; q--; }
+          pp2W[o2 + q] = cj; pp2K[o2 + q] = j;
         }
-        if (cj <= part.w[o + C.K_PART - 1]) continue;
-        let q = C.K_PART - 1;
-        while (q > 0 && part.w[o + q - 1] < cj) { part.w[o + q] = part.w[o + q - 1]; part.k[o + q] = part.k[o + q - 1]; q--; }
-        part.w[o + q] = cj; part.k[o + q] = j;
+        if (cj <= partW[o + KP - 1]) continue;
+        let q = KP - 1;
+        while (q > 0 && partW[o + q - 1] < cj) { partW[o + q] = partW[o + q - 1]; partK[o + q] = partK[o + q - 1]; q--; }
+        partW[o + q] = cj; partK[o + q] = j;
       }
     }
     this.flows = Array.from({ length: fn }, (_, k) => [fi[k], fj[k], fq[k]]).sort((a, b) => b[2] - a[2]);

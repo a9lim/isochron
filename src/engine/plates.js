@@ -858,10 +858,11 @@ export class Tectonics {
    */
   trenches(patch = false) {
     const g = this.grid, n = g.n, pos = g.pos, nbrOff = g.nbrOff, nbr = g.nbr, owner = this.owner, plates = this.plates, R = EARTH_RADIUS_KM;
-    const s = this.trenchScratch && this.trenchScratch.n === n ? this.trenchScratch : (this.trenchScratch = { n, x: new Float64Array(n), w0: new Float64Array(n), a: new Float64Array(n), heap: [] });
+    const s = this.trenchScratch && this.trenchScratch.n === n ? this.trenchScratch : (this.trenchScratch = { n, x: new Float64Array(n), w0: new Float64Array(n), a: new Float64Array(n), heap: new TrenchHeap(n) });
     const x = s.x, w0 = s.w0, al = s.a, tr = this.trench, [v0, v1] = PARAMS.TRENCH_V, flux = this.trenchFlux;
     x.fill(Infinity); flux.fill(0);
-    const heap = new TrenchHeap();
+    const heap = s.heap;
+    heap.n = 0;
     for (let i = 0; i < n; i++) {
       if (this.phi[i] >= CONTINENTAL) continue;
       const a = owner[i];
@@ -905,12 +906,13 @@ export class Tectonics {
       heap.push(half, i);
     }
     // Into the sinking plate, each cell from its nearest trench.
-    while (heap.size) {
-      const [d, i] = heap.pop();
+    while (heap.n > 0) {
+      const d = heap.k[0], i = heap.pop();
       if (d > x[i] || d > 2 * Math.PI * al[i]) continue;
+      const oi = owner[i];
       for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
         const j = nbr[t];
-        if (owner[j] !== owner[i]) continue;
+        if (owner[j] !== oi) continue;
         const dj = d + g.dist[t] * R;
         if (dj < x[j]) { x[j] = dj; w0[j] = w0[i]; al[j] = al[i]; heap.push(dj, j); }
       }
@@ -1022,17 +1024,19 @@ export class Tectonics {
     // Each frame cell once: a stamp per plate's cell, this call's number (1–255), a plate's stamps
     // cleared the first time it's met in each run of 255 calls.
     const calls = this.scourCalls = (this.scourCalls || 0) + 1, stamp = calls % 255 + 1, epoch = Math.floor(calls / 255);
-    const keep = Math.exp(-dt / SEA.FILL), R = SEA.SCOUR * dt, D = SEA.SCOUR_D, cap = SEA.CHANNEL_MAX;
+    const keep = Math.exp(-dt / SEA.FILL), R = SEA.SCOUR * dt, D = SEA.SCOUR_D, cap = SEA.CHANNEL_MAX, deepCut = 16 * D;
     for (let i = 0; i < n; i++) {
       const p = plates[owner[i]], j = ref[i];
       if (!p) continue;
+      const gs0 = p.gs[j], st = strait[i], ci = chan[i];
+      if (gs0 === 0 && (!st || !(ci < top) || s - ci > deepCut)) continue;
       let seen = p.scoured;
       if (!seen || seen.length !== p.gs.length) { seen = p.scoured = new Uint8Array(p.gs.length); p.scourEpoch = epoch; }
       else if (p.scourEpoch !== epoch) { seen.fill(0); p.scourEpoch = epoch; }
       if (seen[j] === stamp) continue;
       seen[j] = stamp;
-      let gs = p.gs[j] * keep;
-      if (strait[i] && chan[i] < top) {
+      let gs = gs0 * keep;
+      if (st && ci < top && s - ci <= deepCut) {
         // Runs of water round the ring (neighbours counter-clockwise): two or more, and the sea passes through.
         let runs = 0, first = -1, last = 0;
         for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
@@ -1042,9 +1046,9 @@ export class Tectonics {
         }
         if (first && !last) runs++;
         if (runs === 0 && first) runs = 1;
-        if (runs >= 2) gs += R * Math.exp(-Math.max(0, s - chan[i]) / D);
+        if (runs >= 2) gs += R * Math.exp(-Math.max(0, s - ci) / D);
       }
-      p.gs[j] = Math.min(cap, gs);
+      p.gs[j] = gs < cap ? gs : cap;
     }
   }
 
@@ -1605,21 +1609,33 @@ export class Tectonics {
 
 export { CONTINENTAL };
 
-/** A binary min-heap of (key, cell) for the trenches' distances. */
+/** A 4-ary min-heap on typed arrays (key Float64, value Int32) for the trenches' distances. */
 class TrenchHeap {
-  constructor() { this.k = []; this.v = []; }
-  get size() { return this.k.length; }
+  constructor(cap = 1024) { this.k = new Float64Array(cap); this.v = new Int32Array(cap); this.n = 0; }
   push(key, val) {
-    const k = this.k, v = this.v;
-    let i = k.length; k.push(key); v.push(val);
-    while (i > 0) { const p = (i - 1) >> 1; if (k[p] <= key) break; k[i] = k[p]; v[i] = v[p]; i = p; }
+    let k = this.k, v = this.v;
+    if (this.n >= k.length) {
+      const nk = new Float64Array(k.length * 2), nv = new Int32Array(v.length * 2);
+      nk.set(k); nv.set(v); this.k = k = nk; this.v = v = nv;
+    }
+    let i = this.n++;
+    while (i > 0) { const p = (i - 1) >> 2; if (k[p] <= key) break; k[i] = k[p]; v[i] = v[p]; i = p; }
     k[i] = key; v[i] = val;
   }
   pop() {
-    const k = this.k, v = this.v, top = [k[0], v[0]], lk = k.pop(), lv = v.pop();
-    if (k.length) {
+    const k = this.k, v = this.v, top = v[0], n = --this.n;
+    if (n > 0) {
+      const lk = k[n], lv = v[n];
       let i = 0;
-      for (;;) { let c = 2 * i + 1; if (c >= k.length) break; if (c + 1 < k.length && k[c + 1] < k[c]) c++; if (k[c] >= lk) break; k[i] = k[c]; v[i] = v[c]; i = c; }
+      for (;;) {
+        const c0 = (i << 2) + 1;
+        if (c0 >= n) break;
+        let c = c0, ck = k[c0];
+        const end = c0 + 4 < n ? c0 + 4 : n;
+        for (let q = c0 + 1; q < end; q++) if (k[q] < ck) { ck = k[q]; c = q; }
+        if (ck >= lk) break;
+        k[i] = ck; v[i] = v[c]; i = c;
+      }
       k[i] = lk; v[i] = lv;
     }
     return top;

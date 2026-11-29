@@ -59,6 +59,30 @@ export function restrict(T, f, c) {
   return c;
 }
 
+/** Area-weighted restriction of an interleaved 3-vector field (fine 3n → coarse 3nc) in one pass. */
+export function restrict3(T, f, c) {
+  if (T.chain) {
+    const tmp = T.tmp3 || (T.tmp3 = new Float64Array(3 * T.chain[0].nc));
+    return restrict3(T.chain[1], restrict3(T.chain[0], f, tmp), c);
+  }
+  const { nc, par, fine, wsum } = T, n = fine.n, A = fine.area;
+  for (let i = 0; i < nc; i++) {
+    const a = A[i], o = 3 * i;
+    c[o] = a * f[o]; c[o + 1] = a * f[o + 1]; c[o + 2] = a * f[o + 2];
+  }
+  for (let i = nc; i < n; i++) {
+    const a = 0.5 * A[i], o = 3 * i, vx = a * f[o], vy = a * f[o + 1], vz = a * f[o + 2];
+    const p0 = 3 * par[2 * (i - nc)], p1 = 3 * par[2 * (i - nc) + 1];
+    c[p0] += vx; c[p0 + 1] += vy; c[p0 + 2] += vz;
+    c[p1] += vx; c[p1 + 1] += vy; c[p1 + 2] += vz;
+  }
+  for (let i = 0; i < nc; i++) {
+    const inv = 1 / wsum[i], o = 3 * i;
+    c[o] *= inv; c[o + 1] *= inv; c[o + 2] *= inv;
+  }
+  return c;
+}
+
 /** The transpose of `prolong` (coarse ← fine, summed, not averaged): Pᵀf. Pᵀ of the fine areas is each coarse cell's weight under prolongation. */
 export function prolongT(T, f, c) {
   if (T.chain) return prolongT(T.chain[1], prolongT(T.chain[0], f, new Float64Array(T.chain[0].nc)), c);

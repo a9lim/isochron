@@ -76,12 +76,27 @@ export const SEAHEAT = {
 const R = 6.371e6, SV = 1e6;
 const smooth = (x, a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+const RAD2DEG = 180 / Math.PI;
+function gustSq(z, C) {
+  const g0 = C.GUST;
+  if (!(g0 > 0)) return 0;
+  const az = z < 0 ? -z : z;
+  const l0 = C.GUST_LAT[0], l1 = C.GUST_LAT[1];
+  const z0 = Math.sin(l0 * (Math.PI / 180)), z1 = Math.sin(l1 * (Math.PI / 180));
+  let G;
+  if (az <= z0) G = 0.1 * g0;
+  else if (az >= z1) G = g0;
+  else {
+    const la = Math.asin(az < 1 ? az : 1) * RAD2DEG;
+    G = g0 * (0.1 + 0.9 * smooth(la, l0, l1));
+  }
+  return G * G;
+}
+
 /** The stress's speed at a wind of speed sp at a cell whose position's z is z: √(sp² + G²), G the storms' gusts there (GUST). The stress is ρ_a C_D times it times the wind. */
 export function stressSpeed(sp, z) {
-  const C = SEAHEAT;
-  if (!(C.GUST > 0)) return sp;
-  const la = Math.asin(Math.min(1, Math.abs(z))) * 180 / Math.PI, G = C.GUST * (0.1 + 0.9 * smooth(la, C.GUST_LAT[0], C.GUST_LAT[1]));
-  return Math.sqrt(sp * sp + G * G);
+  const g2 = gustSq(z, SEAHEAT);
+  return g2 > 0 ? Math.sqrt(sp * sp + g2) : sp;
 }
 
 /**
@@ -89,28 +104,58 @@ export function stressSpeed(sp, z) {
  * and the engine's pool's kernel): Σ k |τ|′ (east · u) for each point's surface wind u, into tx.
  */
 export function eastStressCells(x, a, b) {
-  const { W, pos, east, k, tx } = x;
+  const { W, pos, east, k, tx } = x, C = x.SEAHEAT || SEAHEAT, np = W.length;
+  const g0 = C.GUST, hasG = g0 > 0, l0 = C.GUST_LAT[0], l1 = C.GUST_LAT[1];
+  const z0 = hasG ? Math.sin(l0 * (Math.PI / 180)) : 0, z1 = hasG ? Math.sin(l1 * (Math.PI / 180)) : 0;
+  const gMin2 = 0.01 * g0 * g0, gMax2 = g0 * g0, invSpan = l1 > l0 ? 1 / (l1 - l0) : 0;
   for (let i = a; i < b; i++) {
-    let t = 0;
-    for (const w of W) {
-      const u = w[3 * i], v = w[3 * i + 1], s = w[3 * i + 2], sp = stressSpeed(Math.sqrt(u * u + v * v + s * s), pos[3 * i + 2]);
-      t += k * sp * (east[2 * i] * u + east[2 * i + 1] * v);   // the stress's eastward part
+    let g2 = 0;
+    if (hasG) {
+      const z = pos[3 * i + 2], az = z < 0 ? -z : z;
+      if (az <= z0) g2 = gMin2;
+      else if (az >= z1) g2 = gMax2;
+      else {
+        const u = (Math.asin(az < 1 ? az : 1) * RAD2DEG - l0) * invSpan;
+        const G = g0 * (0.1 + 0.9 * u * u * (3 - 2 * u));
+        g2 = G * G;
+      }
     }
-    tx[i] = t;
+    const ex = east[2 * i], ey = east[2 * i + 1], o = 3 * i;
+    let t = 0;
+    for (let p = 0; p < np; p++) {
+      const w = W[p], u = w[o], v = w[o + 1], s = w[o + 2];
+      t += Math.sqrt(u * u + v * v + s * s + g2) * (ex * u + ey * v);   // the stress's eastward part
+    }
+    tx[i] = k * t;
   }
 }
 
 /** The year's mean wind stress on cells [a, b), as 3-vectors (Ocean.forcing, and the engine's pool's kernel), into tf. */
 export function meanStressCells(x, a, b) {
-  const { W, pos, tf } = x, np = W.length;
+  const { W, pos, tf } = x, C = x.SEAHEAT || SEAHEAT, np = W.length;
+  const k = C.RHO_A * C.CD / np;
+  const g0 = C.GUST, hasG = g0 > 0, l0 = C.GUST_LAT[0], l1 = C.GUST_LAT[1];
+  const z0 = hasG ? Math.sin(l0 * (Math.PI / 180)) : 0, z1 = hasG ? Math.sin(l1 * (Math.PI / 180)) : 0;
+  const gMin2 = 0.01 * g0 * g0, gMax2 = g0 * g0, invSpan = l1 > l0 ? 1 / (l1 - l0) : 0;
   for (let i = a; i < b; i++) {
-    let tx = 0, ty = 0, tz = 0;
-    const k = SEAHEAT.RHO_A * SEAHEAT.CD, z = pos[3 * i + 2];
-    for (let p = 0; p < np; p++) {
-      const u = W[p][3 * i], v = W[p][3 * i + 1], w = W[p][3 * i + 2], s = stressSpeed(Math.sqrt(u * u + v * v + w * w), z);
-      tx += k * s * u; ty += k * s * v; tz += k * s * w;
+    const o = 3 * i;
+    let g2 = 0;
+    if (hasG) {
+      const z = pos[o + 2], az = z < 0 ? -z : z;
+      if (az <= z0) g2 = gMin2;
+      else if (az >= z1) g2 = gMax2;
+      else {
+        const u = (Math.asin(az < 1 ? az : 1) * RAD2DEG - l0) * invSpan;
+        const G = g0 * (0.1 + 0.9 * u * u * (3 - 2 * u));
+        g2 = G * G;
+      }
     }
-    tf[3 * i] = tx / np; tf[3 * i + 1] = ty / np; tf[3 * i + 2] = tz / np;
+    let tx = 0, ty = 0, tz = 0;
+    for (let p = 0; p < np; p++) {
+      const wp = W[p], u = wp[o], v = wp[o + 1], w = wp[o + 2], s = Math.sqrt(u * u + v * v + w * w + g2);
+      tx += s * u; ty += s * v; tz += s * w;
+    }
+    tf[o] = k * tx; tf[o + 1] = k * ty; tf[o + 2] = k * tz;
   }
 }
 
@@ -363,14 +408,14 @@ export class SeaHeat {
       for (let t = 0; t < F.length; t++) { F[t] += C.GYRE * Fg[t]; gy = Math.max(gy, Math.abs(Fg[t])); }
     }
     // The exchange: λA, by the year's share under sea ice (the sea's own, restricted).
-    const f6 = c.scratch.f6, ice = new Float64Array(nc), sw = new Float64Array(nc);
+    const f6 = c.scratch.f6, ice = this.iceC || (this.iceC = new Float64Array(nc));
     for (let i = 0; i < n; i++) f6[i] = c.landMask[i] ? 0 : c.snowAnn[i];
     restrict(c.T, f6, ice);
-    for (let i = 0; i < n; i++) f6[i] = c.landMask[i] ? 0 : 1;
-    restrict(c.T, f6, sw);
+    const lfC = c.landFracC, R2 = R * R;
     for (let I = 0; I < nc; I++) {
-      const si = sw[I] > 1e-6 ? Math.min(1, ice[I] / sw[I]) : 0;
-      this.lam[I] = this.sea[I] ? C.LAMBDA * (1 - (1 - C.ICE) * si) * cg.area[I] * R * R : 0;
+      const sw = 1 - lfC[I];
+      const si = sw > 1e-6 ? Math.min(1, ice[I] / sw) : 0;
+      this.lam[I] = this.sea[I] ? C.LAMBDA * (1 - (1 - C.ICE) * si) * cg.area[I] * R2 : 0;
     }
     // Sweep orders: down the overturning's potential, and by longitude both ways (the gyres' loops).
     const idx = [];
@@ -381,6 +426,38 @@ export class SeaHeat {
     this.flowSea = this.sea;   // the sea these flows balance on, until the next flows (a new sea swaps in at a cycle's start, its flows at its end)
     this.on = sv > 0 || gy > 0;
     this.stats.sv = sv / SV; this.stats.gyre = gy / SV;
+    this.packTerms();
+  }
+
+  /** Pre-pack incoming flows (-rc*F), outgoing sums, 1/(out+lam) and sink list once per flow update for `terms()`. */
+  packTerms() {
+    const cg = this.c.coarse, nc = cg.n, m = cg.nbrOff[nc], rc = SEAHEAT.RHO_CP, sea = this.flowSea, F = this.F, lam = this.lam, S = this.S, K = this.K;
+    const inOff = this.inOff || (this.inOff = new Int32Array(nc + 1));
+    const inNbr = this.inNbr || (this.inNbr = new Int32Array(m));
+    const inW = this.inW || (this.inW = new Float64Array(m));
+    const outF = this.outF || (this.outF = new Float64Array(nc));
+    const invDen = this.invDen || (this.invDen = new Float64Array(nc));
+    const rcS = this.rcS || (this.rcS = new Float64Array(nc));
+    const sinkIdx = [];
+    let p = 0;
+    for (let I = 0; I < nc; I++) {
+      inOff[I] = p;
+      if (!sea[I]) { outF[I] = 0; invDen[I] = 1; rcS[I] = 0; continue; }
+      let o = K[I];
+      for (let t = cg.nbrOff[I], e = cg.nbrOff[I + 1]; t < e; t++) {
+        const f = F[t];
+        if (f > 0) o += f;
+        else if (f < 0) { inNbr[p] = cg.nbr[t]; inW[p] = -rc * f; p++; }
+      }
+      const of = rc * o;
+      outF[I] = of;
+      invDen[I] = 1 / (of + lam[I] || 1);
+      rcS[I] = rc * S[I];
+      if (K[I] > 0) sinkIdx.push(I);
+    }
+    inOff[nc] = p;
+    this.sinkIdx = Int32Array.from(sinkIdx);
+    this.packedRc = rc;
   }
 
   /**
@@ -389,43 +466,52 @@ export class SeaHeat {
    * temperature `theta` carried down the flow from T as it stands. False when off.
    */
   terms(T) {
-    const c = this.c, cg = c.coarse, nc = cg.n, C = SEAHEAT, rc = C.RHO_CP, R2 = R * R, sea = this.flowSea, F = this.F, lam = this.lam;
+    const c = this.c, cg = c.coarse, nc = cg.n, C = SEAHEAT, R2 = R * R, invR2 = 1 / R2, sea = this.flowSea, lam = this.lam;
     const diag = this.diag.fill(0), rhs = this.rhs.fill(0), th = this.theta;
     if (!this.on) return false;
-    const out = this.outF || (this.outF = new Float64Array(nc));
-    for (let I = 0; I < nc; I++) {
-      if (!sea[I]) continue;
-      let o = this.K[I];
-      for (let t = cg.nbrOff[I]; t < cg.nbrOff[I + 1]; t++) if (F[t] > 0) o += F[t];
-      out[I] = rc * o;
-      if (!this.warm) th[I] = Math.max(C.THETA_F, T[I]);
+    if (!this.inOff || this.packedRc !== C.RHO_CP) this.packTerms();
+    const { inOff, inNbr, inW, outF, invDen, rcS, sinkIdx } = this, K = this.K;
+    const thF = C.THETA_F, thMax = C.THETA_MAX, tol = C.TOL;
+    if (!this.warm) {
+      const ord0 = this.orders[0];
+      for (let m = 0; m < ord0.length; m++) { const I = ord0[m]; th[I] = T[I] > thF ? T[I] : thF; }
+      this.warm = true;
     }
-    this.warm = true;
-    let s = 0;
+    let s = 0, deep = this.deep;
+    const nSink = sinkIdx.length;
     for (; s < C.SWEEPS; s++) {
-      let moved = 0, ks = 0, kt = 0;
-      for (const I of this.orders[s & 3]) {
-        let a = rc * this.S[I] * this.deep;
-        for (let t = cg.nbrOff[I]; t < cg.nbrOff[I + 1]; t++) if (F[t] < 0) a -= rc * F[t] * th[cg.nbr[t]];
-        const q = Math.min(C.THETA_MAX, Math.max(C.THETA_F, (a + lam[I] * T[I]) / (out[I] + lam[I] || 1)));
-        moved = Math.max(moved, Math.abs(q - th[I]));
+      let moved = 0;
+      const ord = this.orders[s & 3], nOrd = ord.length;
+      for (let m = 0; m < nOrd; m++) {
+        const I = ord[m];
+        let a = rcS[I] * deep;
+        for (let t = inOff[I], e = inOff[I + 1]; t < e; t++) a += inW[t] * th[inNbr[t]];
+        let q = (a + lam[I] * T[I]) * invDen[I];
+        if (q < thF) q = thF; else if (q > thMax) q = thMax;
+        const dq = q - th[I];
+        if (dq > moved) moved = dq; else if (-dq > moved) moved = -dq;
         th[I] = q;
-        if (this.K[I] > 0) { ks += this.K[I]; kt += this.K[I] * q; }
       }
-      if (ks > 0) this.deep = kt / ks;
-      if (moved < C.TOL) { s++; break; }
+      if (nSink > 0) {
+        let ks = 0, kt = 0;
+        for (let m = 0; m < nSink; m++) { const I = sinkIdx[m], ki = K[I]; ks += ki; kt += ki * th[I]; }
+        if (ks > 0) deep = kt / ks;
+      }
+      if (moved < tol) { s++; break; }
     }
+    this.deep = deep;
     this.stats.sweeps = s;
     // The heat each cell gets is the water's own budget, what flows in less what flows out (so the
     // sum is exactly nothing: λA(θ − T) where θ is above freezing; where it has cooled to freezing,
     // what it brought down to freezing, not λA(θ − T) against colder air above the ice).
-    for (let I = 0; I < nc; I++) {
-      if (!sea[I]) continue;
-      let a = rc * this.S[I] * this.deep;
-      for (let t = cg.nbrOff[I]; t < cg.nbrOff[I + 1]; t++) if (F[t] < 0) a -= rc * F[t] * th[cg.nbr[t]];
-      const la = lam[I], b = out[I], Q = a - b * th[I], free = th[I] > C.THETA_F;
-      const d = free ? la * b / (b + la || 1) : 0;
-      diag[I] = d / R2; rhs[I] = (Q + d * T[I]) / R2;
+    const ord0 = this.orders[0];
+    for (let m = 0; m < ord0.length; m++) {
+      const I = ord0[m];
+      let a = rcS[I] * deep;
+      for (let t = inOff[I], e = inOff[I + 1]; t < e; t++) a += inW[t] * th[inNbr[t]];
+      const la = lam[I], b = outF[I], Q = a - b * th[I];
+      const d = th[I] > thF ? la * b * invDen[I] : 0;
+      diag[I] = d * invR2; rhs[I] = (Q + d * T[I]) * invR2;
     }
     return true;
   }

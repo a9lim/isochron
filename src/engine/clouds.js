@@ -69,9 +69,9 @@ const ramp = (x, a, b) => { const t = (x - a) / (b - a); return t <= 0 ? 0 : t >
 const RD = 287, CP = 1004, LV = 2.5e6, EPS = 0.622, G = 9.81, RH_PARCEL = 0.8;
 const qsat = (T, p) => { const es = 6.112 * Math.exp(17.67 * (T - 273.15) / (T - 29.65)); return EPS * es / (p - es); };
 export function moistLapse(T, p) { const q = qsat(T, p); return 1000 * G * (1 + LV * q / (RD * T)) / (CP + LV * LV * q * EPS / (RD * T * T)); }
-const T7_LO = -70, T7_STEP = 0.5, T7 = (() => {
-  const out = new Float64Array(241);
-  for (let k = 0; k < out.length; k++) {
+const T7_LO = -70, T7_STEP = 0.5, T7_N = 241, T7 = (() => {
+  const out = new Float64Array(T7_N);
+  for (let k = 0; k < T7_N; k++) {
     let T = T7_LO + T7_STEP * k + 273.15;
     const q0 = RH_PARCEL * qsat(T, 1000);
     for (let p = 1000; p > 700; p -= 1) {
@@ -82,10 +82,26 @@ const T7_LO = -70, T7_STEP = 0.5, T7 = (() => {
   }
   return out;
 })();
+// Moist lapse rate at 850 hPa by temperature (K), tabulated on the same 0.5 K grid as T7.
+const ML_LO = T7_LO + 273.15, ML850 = (() => {
+  const out = new Float64Array(T7_N);
+  for (let k = 0; k < T7_N; k++) out[k] = moistLapse(ML_LO + T7_STEP * k, 850);
+  return out;
+})();
+const ml850 = TK => {
+  const x = (TK - ML_LO) * (1 / T7_STEP);
+  if (x <= 0) return ML850[0];
+  if (x >= T7_N - 1) return ML850[T7_N - 1];
+  const k = x | 0, w = x - k;
+  return ML850[k] + (ML850[k + 1] - ML850[k]) * w;
+};
 /** A surface parcel's temperature (K) at 700 hPa from 1000 hPa and T °C (at RH_PARCEL). */
 export function t700(T) {
-  const x = Math.max(0, Math.min(T7.length - 1.001, (T - T7_LO) / T7_STEP)), k = Math.floor(x), w = x - k;
-  return T7[k] * (1 - w) + T7[k + 1] * w;
+  const x = (T - T7_LO) * (1 / T7_STEP);
+  if (x <= 0) return T7[0];
+  if (x >= T7_N - 1) return T7[T7_N - 1];
+  const k = x | 0, w = x - k;
+  return T7[k] + (T7[k + 1] - T7[k]) * w;
 }
 
 export class Clouds {
@@ -115,20 +131,24 @@ export class Clouds {
   }
   /** Point p's arguments for `cloudCells`, with the free troposphere's reference taken over the globe. */
   args(p, T) {
-    const K = CLOUDS, C = CLIMATE, c = this.c, n = this.n, g = c.grid, lat = c.lat;
-    const W = c.W[p], P = c.Pph[p], sst = c.ocean ? c.ocean.fine.sst : null, land = c.landMask, z = c.elevPos;
+    const K = CLOUDS, C = CLIMATE, c = this.c, n = this.n, g = c.grid, lat = c.lat, area = g.area, band = c.band, ba = c.bandArea;
+    const W = c.W[p], P = c.Pph[p], sst = c.ocean ? c.ocean.fine.sst : null, land = c.landMask, z = c.elevPos, lapse = C.LAPSE;
     // The free troposphere's reference: the zonal mean (2° bands) and, within 20°, the rain-weighted mean surface.
-    const zb = this.band, za = this.bandA;
-    zb.fill(0); za.fill(0);
+    const zb = this.band;
+    zb.fill(0);
     let tw = 0, ww = 0;
     for (let i = 0; i < n; i++) {
-      const a = g.area[i], b = c.band[i];
-      zb[b] += a * T[i]; za[b] += a;
-      if (Math.abs(lat[i]) < 0.349) { const Ts = land[i] ? T[i] - C.LAPSE * z[i] : T[i] + (sst ? sst[i] : 0), w = a * (P[i] + 1e-3); tw += w * Ts; ww += w; }
+      const a = area[i], Ti = T[i];
+      zb[band[i]] += a * Ti;
+      const la = lat[i];
+      if (la > -0.349 && la < 0.349) {
+        const Ts = land[i] ? Ti - lapse * z[i] : Ti + (sst ? sst[i] : 0), w = a * (P[i] + 1e-3);
+        tw += w * Ts; ww += w;
+      }
     }
-    for (let b = 0; b < 90; b++) zb[b] = za[b] > 0 ? zb[b] / za[b] : 0;
+    for (let b = 0; b < 90; b++) zb[b] = ba[b] > 0 ? zb[b] / ba[b] : 0;
     const Tw = ww > 0 ? tw / ww : 27;
-    return { T, W, P, sst, land, z, lat, area: g.area, lo: this.lo, hi: this.hi, eis: this.eis, o: p * n, zb: Array.from(zb), Tw, LAPSE: C.LAPSE, CLOUDS: { ...K } };
+    return { T, W, P, sst, land, z, lat, area, lo: this.lo, hi: this.hi, eis: this.eis, o: p * n, zb: Array.from(zb), Tw, LAPSE: lapse, CLOUDS: { ...K } };
   }
 
   /** The layers' shares at cell i at year phase τ (the six points, linear in time and periodic). */
@@ -153,27 +173,37 @@ export class Clouds {
 export function cloudCells(x, a, b) {
   const { T, W, P, sst, land, z, lat, area, lo, hi, eis, o, zb, Tw, LAPSE } = x, K = x.CLOUDS || CLOUDS;
   const s1 = K.SC_LAT[0] * Math.PI / 180, s2 = K.SC_LAT[1] * Math.PI / 180, kap = Math.pow(1000 / 700, RD / CP), zlog = RD / G * Math.log(1000 / 700) / 1000;
+  const hiMax = K.HI_MAX, invHiP = 1 / K.HI_P, hiCut = 16 * K.HI_P;
+  const loMax = K.LO_MAX, loR1 = K.LO_R1, loR2 = K.LO_R2, scMax = K.SC_MAX, scE1 = K.SC_E1, scE2 = K.SC_E2, lcl = K.LCL;
+  const latScale = 90 / Math.PI, halfPi = Math.PI * 0.5;
   let sl = 0, sh = 0, sc = 0, sa = 0;
   for (let i = a; i < b; i++) {
-    const sea = !land[i], Tsea = T[i] + (sea && sst ? sst[i] : 0);
-    const Ts = sea ? Math.max(-1.8, Tsea) : T[i] - LAPSE * z[i];
-    const r = Math.min(1.2, W[i] / wsat(Ts));
-    const h = K.HI_MAX * (1 - Math.exp(-Math.max(0, P[i]) / K.HI_P));
-    let l = K.LO_MAX * ramp(r, K.LO_R1, K.LO_R2);
-    const al = Math.abs(lat[i]);
+    const sea = !land[i], Ti = T[i], Tsea = sea && sst ? Ti + sst[i] : Ti;
+    const Ts = sea ? (Tsea > -1.8 ? Tsea : -1.8) : Ti - LAPSE * z[i];
+    const r0 = W[i] / wsat(Ts), r = r0 < 1.2 ? r0 : 1.2;
+    const Pi = P[i];
+    const h = Pi <= 0 ? 0 : Pi >= hiCut ? hiMax : hiMax * (1 - Math.exp(-Pi * invHiP));
+    let l = loMax * ramp(r, loR1, loR2);
+    const la = lat[i], al = la < 0 ? -la : la;
     if (sea && al < s2) {
-      const ice = ramp(-Tsea, 1.5, 6), y = (lat[i] + Math.PI / 2) / Math.PI * 90 - 0.5;
-      const b0 = Math.max(0, Math.min(88, Math.floor(y))), bw = Math.min(1, Math.max(0, y - b0)), Tz = zb[b0] * (1 - bw) + zb[b0 + 1] * bw;
-      const wt = ramp(al, 0.698, 0.349), Tref = wt * Tw + (1 - wt) * Tz;
+      const ice = Tsea > -1.5 ? 0 : ramp(-Tsea, 1.5, 6);
+      const y = (la + halfPi) * latScale - 0.5;
+      const b0 = y <= 0 ? 0 : y >= 88 ? 88 : y | 0;
+      const bw = y <= 0 ? 0 : y >= 89 ? 1 : y - b0;
+      const Tz = zb[b0] + (zb[b0 + 1] - zb[b0]) * bw;
+      const wt = al <= 0.349 ? 1 : al >= 0.698 ? 0 : ramp(al, 0.698, 0.349);
+      const Tref = wt * Tw + (1 - wt) * Tz;
       const T7v = t700(Tref), TK = Ts + 273.15, Tm = 0.5 * (TK + T7v);
-      const e = T7v * kap - TK - moistLapse(Tm, 850) * (zlog * Tm - K.LCL);
+      const e = T7v * kap - TK - ml850(Tm) * (zlog * Tm - lcl);
       eis[i] = e;
-      const s = K.SC_MAX * ramp(e, K.SC_E1, K.SC_E2) * ramp(al, s2, s1) * (1 - ice);
-      l = 1 - (1 - l) * (1 - s);
+      if (e > scE1 && ice < 1) {
+        const s = scMax * ramp(e, scE1, scE2) * (al <= s1 ? 1 : ramp(al, s2, s1)) * (1 - ice);
+        l = 1 - (1 - l) * (1 - s);
+      }
     } else eis[i] = 0;
     lo[o + i] = l; hi[o + i] = h;
     const A = area[i];
-    sl += A * l; sh += A * h; sc += A * (1 - (1 - l) * (1 - h)); sa += A;
+    sl += A * l; sh += A * h; sc += A * (l + h - l * h); sa += A;
   }
   return [sl, sh, sc, sa];
 }

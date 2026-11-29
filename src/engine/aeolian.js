@@ -106,34 +106,48 @@ const ramp = (x, a, b) => { const t = (x - a) / (b - a); return t <= 0 ? 0 : t >
  * source-weighted gust's sums.
  */
 export function sourceCells(x, a, b) {
-  const { p, T, L, elev, H, ft, fg, z, Sm, Smax, wetL, salt, outRate, rh, lat, ph, sN, sS, lapse, A, U_T, gust, ut, S, pt, sourceAnn } = x, NZ = 16;
+  const { p, T, L, elev, H, ft, fg, z, Sm, Smax, wetL, salt, outRate, rh, lat, pm, sN, sS, lapse, A, U_T, gust, ut, S, pt, sourceAnn } = x, NZ = 16;
+  const iceLim = A.ICE, w0d = A.W_DRY[0], w1d = A.W_DRY[1], saltW = A.SALT, invOutQ = 1 / A.OUT_Q, invLoose = 1 / A.LOOSE;
+  const radToDeg = 180 / Math.PI, invNP = 1 / NP, nPm = pm.length, m0 = pm[0], m1 = nPm > 1 ? pm[1] : -1;
+  const dS = sN - sS;
   let gs = 0, gw = 0;
   for (let i = a; i < b; i++) {
-    if (p === 0) pt[3 * i] = pt[3 * i + 1] = pt[3 * i + 2] = 0;
-    cell: {
-      const w = ramp(lat[i] * 180 / Math.PI, -15, 15);
-      gust[i] = sS + (sN - sS) * w;
-      ut[i] = U_T;
+    if (p === 0) { pt[3 * i] = 0; pt[3 * i + 1] = 0; pt[3 * i + 2] = 0; }
+    if (!L[i] || (H && H[i] > iceLim)) {
       S[i] = 0;
-      if (!L[i] || (H && H[i] > A.ICE)) break cell;
-      const Ts = T[i] - lapse * elev[i], open = (1 - ramp(-Ts, -1, 5)) * (1 - (wetL[i] || 0));
-      if (!(open > 0)) break cell;
-      // The soil's relative water at this point of the year (the closure's months in it).
-      let w0 = 0, wn = 0;
-      if (Smax[i] > 0) for (let m = 0; m < 12; m++) if (ph[m] === p) { w0 += Sm[12 * i + m]; wn++; }
-      const wet = wn > 0 ? w0 / wn / Smax[i] : 0;
-      const bare = ft ? bareShare(ft[i], fg[i]) : z[NZ * i + 4] + 0.5 * z[NZ * i + 5];
-      const dry = bare * (1 - ramp(wet, A.W_DRY[0], A.W_DRY[1]));
-      const flat = salt ? Math.min(1, A.SALT * salt[i]) : 0;
-      const out = 1 - Math.exp(-outRate[i] / A.OUT_Q);
-      const loose = rh ? 1 - Math.exp(-rh[i] / A.LOOSE) : 1;
-      S[i] = open * loose * (1 - (1 - dry) * (1 - flat) * (1 - out));
-      const w6 = open * loose / NP;
-      pt[3 * i] += w6 * dry; pt[3 * i + 1] += w6 * flat; pt[3 * i + 2] += w6 * out;
-      ut[i] = U_T * Math.max(1, 1.2 + 0.2 * Math.log10(Math.max(wet, 1e-3)));
-      if (S[i] > 0) { gs += S[i] * gust[i]; gw += S[i]; }
+      if (p === 0) sourceAnn[i] = 0;
+      continue;
     }
-    sourceAnn[i] = p === 0 ? S[i] / NP : sourceAnn[i] + S[i] / NP;
+    const Ts = T[i] - lapse * elev[i];
+    const open = (1 - ramp(-Ts, -1, 5)) * (1 - (wetL[i] || 0));
+    if (!(open > 0)) {
+      S[i] = 0;
+      if (p === 0) sourceAnn[i] = 0;
+      continue;
+    }
+    const w = ramp(lat[i] * radToDeg, -15, 15);
+    const gi = sS + dS * w;
+    gust[i] = gi;
+    // The soil's relative water at this point of the year (the closure's months in it).
+    let wet = 0;
+    const sm = Smax[i];
+    if (sm > 0) {
+      if (nPm === 2) wet = 0.5 * (Sm[12 * i + m0] + Sm[12 * i + m1]) / sm;
+      else if (nPm === 1) wet = Sm[12 * i + m0] / sm;
+      else if (nPm > 2) { let w0 = 0; for (let k = 0; k < nPm; k++) w0 += Sm[12 * i + pm[k]]; wet = w0 / (nPm * sm); }
+    }
+    const bare = ft ? bareShare(ft[i], fg[i]) : z[NZ * i + 4] + 0.5 * z[NZ * i + 5];
+    const dry = bare * (1 - ramp(wet, w0d, w1d));
+    const flat = salt && salt[i] > 0 ? Math.min(1, saltW * salt[i]) : 0;
+    const or = outRate[i], out = or > 0 ? 1 - Math.exp(-or * invOutQ) : 0;
+    const rhi = rh ? rh[i] : 1, loose = rh ? (rhi > 0.8 ? 1 : 1 - Math.exp(-rhi * invLoose)) : 1;
+    const si = open * loose * (1 - (1 - dry) * (1 - flat) * (1 - out));
+    S[i] = si;
+    const w6 = open * loose * invNP;
+    pt[3 * i] += w6 * dry; pt[3 * i + 1] += w6 * flat; pt[3 * i + 2] += w6 * out;
+    ut[i] = wet > 0.1 ? U_T * (1.2 + 0.2 * Math.log10(wet)) : U_T;
+    if (si > 0) { gs += si * gi; gw += si; }
+    sourceAnn[i] = p === 0 ? si * invNP : sourceAnn[i] + si * invNP;
   }
   return [gs, gw];
 }
@@ -145,15 +159,24 @@ export function sourceCells(x, a, b) {
  */
 export function effectCells(x, a, b) {
   const { dep, emit, T12, P12, A, PLANETARY, conc, dark, ddf, net, da } = x;
+  const snowMin = A.SNOW_MIN, darkMax = A.DARK_MAX, darkA = A.DARK_A, invDarkC = 1 / A.DARK_C, darkP = A.DARK_P;
+  const kSnow = A.SW_SHARE / (1 - A.ALB_SNOW), kIce = A.SW_SHARE / (1 - A.ALB_ICE);
   for (let i = a; i < b; i++) {
+    const dp = dep[i];
+    net[i] = dp - emit[i];
+    if (!(dp > 0)) {
+      conc[i] = 0; da[i] = 0; dark[i] = 0;
+      ddf[2 * i] = 1; ddf[2 * i + 1] = 1;
+      continue;
+    }
     let snow = 0;
-    for (let m = 0; m < 12; m++) { const T = T12[12 * i + m]; snow += P12[12 * i + m] * (T <= -2 ? 1 : T >= 2 ? 0 : (2 - T) / 4); }
-    const cc = conc[i] = dep[i] / Math.max(A.SNOW_MIN, snow);
-    const d = da[i] = Math.min(A.DARK_MAX, A.DARK_A * Math.pow(cc / A.DARK_C, A.DARK_P));
+    const o = 12 * i;
+    for (let m = 0; m < 12; m++) { const T = T12[o + m]; if (T < 2) snow += P12[o + m] * (T <= -2 ? 1 : (2 - T) * 0.25); }
+    const cc = conc[i] = dp / (snow > snowMin ? snow : snowMin);
+    const d = da[i] = Math.min(darkMax, darkA * Math.pow(cc * invDarkC, darkP));
     dark[i] = -PLANETARY * d;
-    ddf[2 * i] = 1 + A.SW_SHARE * d / (1 - A.ALB_SNOW);
-    ddf[2 * i + 1] = 1 + A.SW_SHARE * d / (1 - A.ALB_ICE);
-    net[i] = dep[i] - emit[i];
+    ddf[2 * i] = 1 + kSnow * d;
+    ddf[2 * i + 1] = 1 + kIce * d;
   }
 }
 
@@ -184,6 +207,15 @@ export class Aeolian {
     this.iron = 1;                            // the cold box's uptake factor
     this.ironFlux = 0;                        // mol/yr of soluble iron to the sea
     this.monthPh = Array.from({ length: 12 }, (_, m) => Math.floor(((monthPhase(m) % 1) + 1) % 1 * NP) % NP);
+    this.phaseMonths = Array.from({ length: NP }, (_, p) => { const a = []; for (let m = 0; m < 12; m++) if (this.monthPh[m] === p) a.push(m); return a; });
+    const gBands = [[], [], []], gArea = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const la = climate.lat[i] * 180 / Math.PI;
+      const b = Math.abs(la) < 10 ? 0 : la > 55 && la < 65 ? 1 : la < -55 && la > -65 ? 2 : -1;
+      if (b >= 0) { gBands[b].push(i); gArea[b] += grid.area[i]; }
+    }
+    this.gustBands = gBands.map(a => Int32Array.from(a));
+    this.gustAreas = gArea;
     this.stats = { emission: 0, deposition: 0, lifetime: 0, burden: 0, tau: 0, forcing: 0, land: 0, sea: 0, ice: 0, iron: 1, source: 0, loess: 0, dark: 0, gust: DUST.GUST };
     climate.dust = this;
     if (regolith) regolith.aeolian = this;
@@ -217,18 +249,18 @@ export class Aeolian {
     const c = this.climate, A = this.A, n = this.n, g = this.grid, S = this.source, ut = this.ut, gust = this.gust;
     const L = c.landMask, elev = c.elevPos, H = this.ice ? this.ice.H : null, cv = c.cover, z = c.zones;
     const soil = c.soil, Sm = soil.out.S, Smax = soil.Smax, wetL = c.lakeWet, salt = this.lakes ? this.lakes.salt : null;
-    const lapse = CLIMATE.LAPSE, ph = this.monthPh;
+    const lapse = CLIMATE.LAPSE;
     // Each hemisphere's equator-to-60° contrast at this point of the year, for the gusts.
-    const zs = new Float64Array(6), za = new Float64Array(6);   // bands: |lat| < 10°, 55–65° N, 55–65° S
-    for (let i = 0; i < n; i++) {
-      const la = c.lat[i] * 180 / Math.PI, a = g.area[i];
-      const b = Math.abs(la) < 10 ? 0 : la > 55 && la < 65 ? 1 : la < -55 && la > -65 ? 2 : -1;
-      if (b >= 0) { zs[b] += a * T[i]; za[b] += a; }
-    }
-    const eq = zs[0] / za[0], dN = Math.max(5, eq - zs[1] / za[1]), dS = Math.max(5, eq - zs[2] / za[2]);
+    const area = g.area, gb = this.gustBands, ga = this.gustAreas;
+    let s0 = 0, s1 = 0, s2 = 0;
+    const b0 = gb[0], b1 = gb[1], b2 = gb[2];
+    for (let k = 0; k < b0.length; k++) { const i = b0[k]; s0 += area[i] * T[i]; }
+    for (let k = 0; k < b1.length; k++) { const i = b1[k]; s1 += area[i] * T[i]; }
+    for (let k = 0; k < b2.length; k++) { const i = b2[k]; s2 += area[i] * T[i]; }
+    const eq = s0 / ga[0], dN = Math.max(5, eq - s1 / ga[1]), dS = Math.max(5, eq - s2 / ga[2]);
     const sN = DUST.GUST * Math.pow(dN / A.GUST_DT, A.GUST_EXP), sS = DUST.GUST * Math.pow(dS / A.GUST_DT, A.GUST_EXP);
     const x = { p, T, L, elev, H, ft: cv ? cv.ft : null, fg: cv ? cv.fg : null, z, Sm, Smax, wetL, salt, outRate: this.outRate, rh: this.regolith ? this.regolith.h : null,
-      lat: c.lat, ph: Array.from(ph), sN, sS, lapse, A: { ...A }, VEG: { ...VEG }, U_T: DUST.U_T, gust, ut, S, pt: this.parts, sourceAnn: this.sourceAnn };
+      lat: c.lat, pm: this.phaseMonths[p], sN, sS, lapse, A: { ...A }, VEG: { ...VEG }, U_T: DUST.U_T, gust, ut, S, pt: this.parts, sourceAnn: this.sourceAnn };
     return x;
   }
 

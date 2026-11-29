@@ -239,7 +239,7 @@ export const CLIMATE = {
   LAND_FLUX: 1,            // over land the air takes the ground's own evaporation (its year's, × this; 1 keeps the water), once the ground has a year; 0: the deficit's, as the sea
   LAKE_ICE: 0.15,          // a frozen lake's evaporation relative to open water's
   SWEEPS: 6,               // Gauss–Seidel sweeps of the moisture balance on the CPU, warm-started (four times as many cold)
-  GPU_PASSES: 160,         // Jacobi passes of the moisture balance on the GPU, warm-started (four times as many cold)
+  GPU_PASSES: 120,         // Jacobi passes of the moisture balance on the GPU, warm-started (three times as many cold)
   F_VOLC: 0,               // W/m²: the volcanoes' mean forcing against the opening's (src/engine/volcanoes.js)
   F_PEOPLE: 0,             // W/m²: the people's waste heat and sulfate (src/engine/peoplelink.js; CO₂'s comes with the carbon)
   F_OLR: 0,                // W/m², uniform: the outgoing longwave's departure from A + BT as it saturates, and the steam's (src/engine/runaway.js; set before each step)
@@ -277,7 +277,14 @@ const W0 = 25, WA = 0.065;     // saturated column water (mm) = W0 e^{WA (T − 
 
 const sigmoid = x => 1 / (1 + Math.exp(-x));
 const ramp = (x, a, b) => { const t = (x - a) / (b - a); return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); };
-export const wsat = T => W0 * Math.exp(WA * (Math.max(-45, Math.min(45, T)) - 15));
+const WSAT_LO = -45, WSAT_INV = 10, WSAT_N = 901;
+const WSAT_TAB = Float64Array.from({ length: WSAT_N }, (_, k) => W0 * Math.exp(WA * (WSAT_LO + k / WSAT_INV - 15)));
+export function wsat(T) {
+  if (T <= WSAT_LO) return WSAT_TAB[0];
+  if (T >= 45) return WSAT_TAB[WSAT_N - 1];
+  const x = (T - WSAT_LO) * WSAT_INV, k = x | 0;
+  return WSAT_TAB[k] + (WSAT_TAB[k + 1] - WSAT_TAB[k]) * (x - k);
+}
 /**
  * A cell's heat capacity (W yr m⁻² K⁻¹) at its cold share of the year `snow` (snowAnn): the sea's mixed
  * layer, toward C_ICE under its ice; land's, with its lakes' open water `lake` (Climate.lakeHeat) for the
@@ -372,26 +379,39 @@ export function anomCells(x, a, b) {
  */
 export function groundCells(x, a, b) {
   const { Smax, A, SWE, quick, base, S, evap, P12, PET12, land, pAnn, peAnn, runoff, runoffM, betaPh, evapPh, ph, FC, CV, AQ } = x;
-  const cnt = new Float64Array(NP);
+  const cnt = new Float64Array(NP), invCnt = new Float64Array(NP), invEv = new Float64Array(NP);
   for (let m = 0; m < 12; m++) cnt[ph[m]]++;
+  for (let p = 0; p < NP; p++) { invCnt[p] = 1 / cnt[p]; invEv[p] = 1 / (30.44 * cnt[p]); }
+  const fBase = 1 - AQ.F_AQ, invTau12 = 1 / (AQ.TAU_A * 12), invFC = 1 / FC;
+  const bp0 = betaPh[0], bp1 = betaPh[1], bp2 = betaPh[2], bp3 = betaPh[3], bp4 = betaPh[4], bp5 = betaPh[5];
+  const ep0 = evapPh[0], ep1 = evapPh[1], ep2 = evapPh[2], ep3 = evapPh[3], ep4 = evapPh[4], ep5 = evapPh[5];
   for (let i = a; i < b; i++) {
-    const smax = Smax[i], o = 12 * i;
-    let pa = 0, ea = 0;
-    for (let m = 0; m < 12; m++) { pa += P12[o + m]; ea += PET12[o + m]; }
-    pAnn[i] = land[i] ? pa / 1000 : 0; peAnn[i] = land[i] ? (pa - ea) / 1000 : 0;
+    const smax = Smax[i], o = 12 * i, isLand = land[i];
+    if (isLand) {
+      let pa = 0, ea = 0;
+      for (let m = 0; m < 12; m++) { pa += P12[o + m]; ea += PET12[o + m]; }
+      pAnn[i] = pa * 0.001; peAnn[i] = (pa - ea) * 0.001;
+    } else {
+      pAnn[i] = 0; peAnn[i] = 0;
+    }
     if (!(smax > 0)) {
       runoff[i] = 0;
       for (let m = 0; m < 12; m++) runoffM[o + m] = 0;
-      for (let p = 0; p < NP; p++) betaPh[p][i] = evapPh[p][i] = 0;
+      bp0[i] = bp1[i] = bp2[i] = bp3[i] = bp4[i] = bp5[i] = 0;
+      ep0[i] = ep1[i] = ep2[i] = ep3[i] = ep4[i] = ep5[i] = 0;
       continue;
     }
-    for (let p = 0; p < NP; p++) betaPh[p][i] = evapPh[p][i] = 0;
+    bp0[i] = bp1[i] = bp2[i] = bp3[i] = bp4[i] = bp5[i] = 0;
+    ep0[i] = ep1[i] = ep2[i] = ep3[i] = ep4[i] = ep5[i] = 0;
+    const aqBase = A[i] * invTau12, invSmaxFC = invFC / smax;
     let ro = 0;
     for (let m = 0; m < 12; m++) {
-      const k = o + m, sw = SWE[k];
-      runoffM[k] = (quick[k] + riverBase(base, A, k, AQ)) / 1000; ro += runoffM[k];   // the rivers' months, with the aquifer's baseflow
-      betaPh[ph[m]][i] += Math.min(1, S[k] / smax / FC) * (1 - sw / (sw + CV)) / cnt[ph[m]];
-      evapPh[ph[m]][i] += evap[k] / 30.44 / cnt[ph[m]];
+      const k = o + m, sw = SWE[k], p = ph[m];
+      const rm = (quick[k] + fBase * base[k] + aqBase) * 0.001;
+      runoffM[k] = rm; ro += rm;   // the rivers' months, with the aquifer's baseflow
+      const b0 = S[k] * invSmaxFC;
+      betaPh[p][i] += (b0 < 1 ? b0 : 1) * (1 - sw / (sw + CV)) * invCnt[p];
+      evapPh[p][i] += evap[k] * invEv[p];
     }
     runoff[i] = ro;
   }
@@ -692,14 +712,20 @@ export class Climate {
     this.wsM = { ...this.ws, w: Float64Array.from(this.wsD.w) };
     this.Sx = [0, 1, 2, 3, 4].map(() => new Float64Array(nc));
     this.mseOn = false;
-    // State: harmonics of the sea-level temperature, coarse (warm start) and fine.
-    this.Tc = [shared(Float64Array, nc).fill(14), shared(Float64Array, nc), shared(Float64Array, nc), shared(Float64Array, nc), shared(Float64Array, nc)];
+    // State: harmonics of the sea-level temperature, coarse (warm start) and fine, seeded with a
+    // zonal profile (~28 °C at the equator to −16 °C at the poles) and humid column (~65% of saturation)
+    // so the first cycle's ice edge, winds and moisture start near an Earth-like balance.
+    this.Tc = [shared(Float64Array, nc), shared(Float64Array, nc), shared(Float64Array, nc), shared(Float64Array, nc), shared(Float64Array, nc)];
+    for (let I = 0; I < nc; I++) { const z = cg.pos[3 * I + 2]; this.Tc[0][I] = 28 - 44 * z * z; }
     this.Fc = [0, 1, 2, 3, 4].map(() => shared(Float64Array, nc));
     this.Tf = [0, 1, 2, 3, 4].map(() => shared(Float32Array, n));
-    this.Tf[0].fill(14);
+    for (let i = 0; i < n; i++) { const z = fine.pos[3 * i + 2]; this.Tf[0][i] = 28 - 44 * z * z; }
     this.Pf = [0, 1, 2, 3, 4].map(() => shared(Float32Array, n));
     this.Pf[0].fill(2.5);
-    this.W = Array.from({ length: NP }, () => shared(Float32Array, n).fill(20));
+    const w0 = shared(Float32Array, n);
+    for (let i = 0; i < n; i++) w0[i] = 0.65 * wsat(this.Tf[0][i]);
+    this.W = Array.from({ length: NP }, (_, p) => p === 0 ? w0 : shared(Float32Array, n));
+    for (let p = 1; p < NP; p++) this.W[p].set(w0);
     this.Pph = Array.from({ length: NP }, () => shared(Float32Array, n).fill(2.5));
     this.zones = shared(Float32Array, NZ * n);
     this.snowAnn = shared(Float32Array, n);    // fraction of the year under snow (land) or sea ice
@@ -846,7 +872,10 @@ export class Climate {
     gradient(this.grid, this.elevPos, this.upz);
     for (let i = 0; i < 3 * n; i++) this.upz[i] /= R_KM;   // km per km
     const f6 = this.scratch.f6;
-    for (let i = 0; i < n; i++) f6[i] = this.landMask[i];
+    const fa = this.grid.area;
+    let od = 0, odw = 0;
+    for (let i = 0; i < n; i++) { f6[i] = this.landMask[i]; if (this.landMask[i]) od += fa[i] * this.elevPos[i]; odw += fa[i]; }
+    this.elevLandMean = odw > 0 ? od / odw : 0;
     restrict(this.T, f6, this.landFracC);
     if (this.seaHeat) this.seaHeat.geometry();
     // The land's share smoothed over ~1,500 km (the subtropical highs' footprint: they stand over the sea).
@@ -1020,14 +1049,17 @@ export class Climate {
    * sunlight. Zero below the curve's knee, and with no runaway attached (headless climate alone).
    */
   *olrCorrection() {
-    const C = CLIMATE;
+    const C = CLIMATE, ext = this.externalForcing();
     if (this.runaway && this.absMean !== undefined) {
       // The limit is the planet's outgoing longwave: the clear sky's A + BT less the clouds' (their
       // mean from the last state), so the curve's knee stands where it did before the clouds.
-      const Lc = yield* this.cloudLongwave();
-      C.F_OLR = this.runaway.correction(this.absMean - Lc, this.externalForcing(), C.A - Lc, C.B);
+      // Below the runaway knee (T_K = 25 °C) with no steam in the air, Lc cancels from correction()
+      // (which returns 0), so only recompute cloudLongwave once per cycle unless near/above the knee.
+      const needLc = this.runaway.b > 0 || this.absMean + ext >= C.A + C.B * 24 || this.lcCycle !== this.stats.cycles;
+      const Lc = needLc ? (this.lastLc = yield* this.cloudLongwave(), this.lcCycle = this.stats.cycles, this.lastLc) : (this.lastLc || 0);
+      C.F_OLR = this.runaway.correction(this.absMean - Lc, ext, C.A - Lc, C.B);
     } else C.F_OLR = 0;
-    this.forcingUsed = this.externalForcing() + C.F_OLR;
+    this.forcingUsed = ext + C.F_OLR;
   }
 
   /** The clouds' longwave, its global mean (W/m²), from each cell's year-mean high cloud and annual-mean temperature (both paths alike). */
@@ -1044,11 +1076,11 @@ export class Climate {
 
   /** After each step: its mean absorbed sunlight, from the annual mean's global balance, A + B (T̄ − the drop's mean) = Ā + the forcing (the transport sums to nothing). */
   olrMeasure() {
-    const C = CLIMATE, a = this.coarse.area, T = this.Tc[0], fa = this.grid.area;
-    let s = 0, w = 0, d = 0, dw = 0;
+    const C = CLIMATE, a = this.coarse.area, T = this.Tc[0];
+    let s = 0, w = 0;
     for (let I = 0; I < a.length; I++) { s += a[I] * T[I]; w += a[I]; }
-    if (C.OLR_Z) for (let i = 0; i < fa.length; i++) { d += fa[i] * this.olrDrop(i); dw += fa[i]; }
-    this.absMean = C.A + C.B * (s / w - (dw > 0 ? d / dw : 0)) - this.forcingUsed;
+    const drop = C.OLR_Z ? C.OLR_Z * C.LAPSE * (this.elevLandMean || 0) : 0;
+    this.absMean = C.A + C.B * (s / w - drop) - this.forcingUsed;
   }
 
   /** The energy balance: absorbed sunlight from the last state, then the five harmonic solves. */
@@ -1215,22 +1247,45 @@ export class Climate {
   latentSource() {
     const cg = this.coarse, nc = cg.n, L = CLIMATE.MSE, Tc = this.Tc, rc = this.rc, dc = this.dc, trig = this.phaseTrig();
     const q = this.qc || (this.qc = [0, 1, 2, 3, 4].map(() => new Float64Array(nc)));
+    const T0 = Tc[0], T1 = Tc[1], T2 = Tc[2], T3 = Tc[3], T4 = Tc[4];
+    const q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3], q4 = q[4];
+    const r0 = rc[0], r1 = rc[1], r2 = rc[2], r3 = rc[3], r4 = rc[4], r5 = rc[5];
+    const c10 = trig[0][0], s10 = trig[0][1], c20 = trig[0][2], s20 = trig[0][3];
+    const c11 = trig[1][0], s11 = trig[1][1], c21 = trig[1][2], s21 = trig[1][3];
+    const c12 = trig[2][0], s12 = trig[2][1], c22 = trig[2][2], s22 = trig[2][3];
+    const c13 = trig[3][0], s13 = trig[3][1], c23 = trig[3][2], s23 = trig[3][3];
+    const c14 = trig[4][0], s14 = trig[4][1], c24 = trig[4][2], s24 = trig[4][3];
+    const c15 = trig[5][0], s15 = trig[5][1], c25 = trig[5][2], s25 = trig[5][3];
+    const invNP = 1 / NP, twoNP = 2 / NP;
     for (let I = 0; I < nc; I++) {
-      let a0 = 0, a1 = 0, b1 = 0, a2 = 0, b2 = 0;
-      for (let p = 0; p < NP; p++) {
-        const [c1, s1, c2, s2] = trig[p], v = L * rc[p][I] * wsat(Tc[0][I] + Tc[1][I] * c1 - Tc[2][I] * s1 + Tc[3][I] * c2 - Tc[4][I] * s2 + dc[I]);
-        a0 += v; a1 += v * c1; b1 -= v * s1; a2 += v * c2; b2 -= v * s2;
-      }
-      q[0][I] = a0 / NP; q[1][I] = 2 * a1 / NP; q[2][I] = 2 * b1 / NP; q[3][I] = 2 * a2 / NP; q[4][I] = 2 * b2 / NP;
+      const t0 = T0[I] + dc[I], t1 = T1[I], t2 = T2[I], t3 = T3[I], t4 = T4[I];
+      const v0 = L * r0[I] * wsat(t0 + t1 * c10 - t2 * s10 + t3 * c20 - t4 * s20);
+      const v1 = L * r1[I] * wsat(t0 + t1 * c11 - t2 * s11 + t3 * c21 - t4 * s21);
+      const v2 = L * r2[I] * wsat(t0 + t1 * c12 - t2 * s12 + t3 * c22 - t4 * s22);
+      const v3 = L * r3[I] * wsat(t0 + t1 * c13 - t2 * s13 + t3 * c23 - t4 * s23);
+      const v4 = L * r4[I] * wsat(t0 + t1 * c14 - t2 * s14 + t3 * c24 - t4 * s24);
+      const v5 = L * r5[I] * wsat(t0 + t1 * c15 - t2 * s15 + t3 * c25 - t4 * s25);
+      q0[I] = (v0 + v1 + v2 + v3 + v4 + v5) * invNP;
+      q1[I] = (v0 * c10 + v1 * c11 + v2 * c12 + v3 * c13 + v4 * c14 + v5 * c15) * twoNP;
+      q2[I] = -(v0 * s10 + v1 * s11 + v2 * s12 + v3 * s13 + v4 * s14 + v5 * s15) * twoNP;
+      q3[I] = (v0 * c20 + v1 * c21 + v2 * c22 + v3 * c23 + v4 * c24 + v5 * c25) * twoNP;
+      q4[I] = -(v0 * s20 + v1 * s21 + v2 * s22 + v3 * s23 + v4 * s24 + v5 * s25) * twoNP;
     }
-    const w0 = this.wsD.w, mu = this.mu, sh = this.lshare, off = cg.nbrOff, nbr = cg.nbr;
-    for (let k = 0; k < 5; k++) {
-      const s = this.Sx[k], qk = q[k], Tk = Tc[k];
-      for (let I = 0; I < nc; I++) {
-        let v = k ? 0 : this.zs[I];
-        for (let t = off[I], e = off[I + 1]; t < e; t++) { const J = nbr[t]; v += w0[t] * (sh[t] * (qk[J] - qk[I]) - mu[t] * (Tk[J] - Tk[I])); }
-        s[I] = v;
+    const w0 = this.wsD.w, mu = this.mu, sh = this.lshare, off = cg.nbrOff, nbr = cg.nbr, zs = this.zs;
+    const S0 = this.Sx[0], S1 = this.Sx[1], S2 = this.Sx[2], S3 = this.Sx[3], S4 = this.Sx[4];
+    for (let I = 0; I < nc; I++) {
+      let a0 = zs[I], a1 = 0, a2 = 0, a3 = 0, a4 = 0;
+      const q0i = q0[I], q1i = q1[I], q2i = q2[I], q3i = q3[I], q4i = q4[I];
+      const t0i = T0[I], t1i = T1[I], t2i = T2[I], t3i = T3[I], t4i = T4[I];
+      for (let t = off[I], e = off[I + 1]; t < e; t++) {
+        const J = nbr[t], w = w0[t], ws = w * sh[t], wm = w * mu[t];
+        a0 += ws * (q0[J] - q0i) - wm * (T0[J] - t0i);
+        a1 += ws * (q1[J] - q1i) - wm * (T1[J] - t1i);
+        a2 += ws * (q2[J] - q2i) - wm * (T2[J] - t2i);
+        a3 += ws * (q3[J] - q3i) - wm * (T3[J] - t3i);
+        a4 += ws * (q4[J] - q4i) - wm * (T4[J] - t4i);
       }
+      S0[I] = a0; S1[I] = a1; S2[I] = a2; S3[I] = a3; S4[I] = a4;
     }
   }
 
@@ -1508,7 +1563,7 @@ export class Climate {
         const ev = this.evapPh[p], lw = this.lakeWet, k = C.LAND_FLUX;
         for (let i = 0; i < n; i++) bf[i] = this.landMask[i] ? k * (1 - lw[i]) * ev[i] * (gw > 0 ? 1 - gw + gw * gratio[i] : 1) : 0;
       } else if (gw > 0) for (let i = 0; i < n; i++) bf[i] = beta[i] * (1 - gw + gw * gratio[i]); else bf.set(beta);
-      yield this.gpu.solveFrom(wind, T, bf, this.W[p], this.Pph[p], this.warm ? C.GPU_PASSES : 4 * C.GPU_PASSES, C.CONV_A, C.CONV_R0, pmax, this.descent(wind), this.W[p]);
+      yield this.gpu.solveFrom(wind, T, bf, this.W[p], this.Pph[p], this.warm ? C.GPU_PASSES : 3 * C.GPU_PASSES, C.CONV_A, C.CONV_R0, pmax, this.descent(wind), this.W[p]);
       return;
     }
     if (!this.edgeU) { this.edgeU = new Float32Array(m); this.coefA = new Float64Array(n); this.ws_ = new Float64Array(n); this.lam = new Float64Array(n); this.ecoef = new Float64Array(n); this.lflux = new Float64Array(n); }
@@ -1582,45 +1637,70 @@ export class Climate {
         co[o + 12] = Ai; co[o + 13] = Ai * pmax; co[o + 14] = r0[i]; co[o + 15] = cvf[i];
       }
       yield this.gpu.solve(co, W, this.warm ? C.GPU_PASSES : 4 * C.GPU_PASSES, ca, cr, pmax);
-    } else for (let s = 0, moved = 0, top = Math.max(sweeps, this.warm ? C.MOIST_MAX : 4 * C.MOIST_MAX); s < top; s++) {
-      // At least `sweeps`; then on, in fours, until the last four moved no column by MOIST_TOL
-      // of its saturation (warm, six sweeps left ~4% of the rain short of the balance the GPU
-      // reaches, and the shortfall closed only over ~10 cycles).
-      const ord = this.orders[s & 3];
-      for (let k = 0; k < n; k++) {
-        const i = ord[k];
-        let a = 0, b = 0;
+    } else {
+      // Precompute static sweep coefficients once per phase: edge inflow+diffusion weight, diagonal a, base RHS, convective k0 & alpha.
+      if (!this.mA) {
+        this.mA = new Float64Array(n); this.mB0 = new Float64Array(n); this.mK0 = new Float64Array(n); this.mAl = new Float64Array(n);
+        this.mEdge = new Float64Array(m); this.mPmax = new Float64Array(n); this.mInvAcap = new Float64Array(n);
+      }
+      const mA = this.mA, mB0 = this.mB0, mK0 = this.mK0, mAl = this.mAl, mEdge = this.mEdge, mPmax = this.mPmax, mInvAcap = this.mInvAcap;
+      const rKmDay = R_KM * toKmDay;
+      for (let i = 0; i < n; i++) {
+        let a = 0;
         for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
-          const j = nbr[t], L = ell[t] * R_KM * toKmDay, u = un[t];
-          const kd = kap * kf[t] * ell[t] / dist[t];
-          if (u > 0) a += u * L; else b -= u * L * W[j];
-          a += kd; b += kd * W[j];
+          const L = ell[t] * rKmDay, u = un[t], kd = kap * kf[t] * ell[t] / dist[t];
+          if (u > 0) { a += u * L + kd; mEdge[t] = kd; }
+          else { a += kd; mEdge[t] = kd - u * L; }
         }
         const Ai = A[i], ws = Ws[i];
         a += Ai * (lam[i] + ec[i]);
-        b += Ai * (ec[i] * ws + fl[i]);
-        const k0 = cvf[i] * Ai * ws / 60 * Math.exp(-ca * r0[i]), al = ca / ws;
-        let w = Math.min(W[i], b / a);
-        for (let it = 0; it < 4; it++) {
-          const ex = k0 * Math.exp(Math.min(40, al * w));
-          const step = (a * w + ex - b) / (a + al * ex);
-          w -= step;
-          if (Math.abs(step) < 1e-3) break;
-        }
-        // The cap: rain held at RAIN_MAX, the rest of the water carried on.
-        if (lam[i] * w + cvf[i] * ws / 60 * Math.exp(Math.min(40, ca * (w / ws - r0[i]))) > pmax) {
-          w = Math.max(w, (b - Ai * pmax) / Math.max(1e-9, a - Ai * lam[i]));
-        }
-        w = Math.max(0, w);
-        const dw = Math.abs(w - W[i]) / ws;
-        if (dw > moved) moved = dw;
-        W[i] = w;
+        mA[i] = a;
+        mB0[i] = Ai * (ec[i] * ws + fl[i]);
+        mK0[i] = cvf[i] > 0 ? cvf[i] * Ai * ws / 60 * Math.exp(-ca * r0[i]) : 0;
+        mAl[i] = ca / ws;
+        mPmax[i] = Ai * pmax;
+        mInvAcap[i] = 1 / Math.max(1e-9, a - Ai * lam[i]);
       }
-      this.stats.sweeps = s + 1;
-      if (s % 4 === 3) {
-        if (s + 1 >= sweeps && moved < C.MOIST_TOL) break;
-        moved = 0;
-        yield;
+      for (let s = 0, moved = 0, top = Math.max(sweeps, this.warm ? C.MOIST_MAX : 4 * C.MOIST_MAX); s < top; s++) {
+        // At least `sweeps`; then on, in fours, until the last four moved no column by MOIST_TOL
+        // of its saturation (warm, six sweeps left ~4% of the rain short of the balance the GPU
+        // reaches, and the shortfall closed only over ~10 cycles).
+        const ord = this.orders[s & 3];
+        for (let k = 0; k < n; k++) {
+          const i = ord[k];
+          let b = mB0[i];
+          for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) b += mEdge[t] * W[nbr[t]];
+          const a = mA[i], k0 = mK0[i];
+          let w = b / a;
+          if (k0 > 0) {
+            const al = mAl[i];
+            if (W[i] < w) w = W[i];
+            for (let it = 0; it < 4; it++) {
+              const ax = al * w, ex = k0 * Math.exp(ax < 40 ? ax : 40);
+              const step = (a * w + ex - b) / (a + al * ex);
+              w -= step;
+              if (step > -1e-3 && step < 1e-3) break;
+            }
+            const ax = al * w;
+            if (A[i] * lam[i] * w + k0 * Math.exp(ax < 40 ? ax : 40) > mPmax[i]) {
+              const wc = (b - mPmax[i]) * mInvAcap[i];
+              if (wc > w) w = wc;
+            }
+          } else if (lam[i] * w > pmax) {
+            const wc = (b - mPmax[i]) * mInvAcap[i];
+            if (wc > w) w = wc;
+          }
+          if (w < 0) w = 0;
+          const dw = Math.abs(w - W[i]) / Ws[i];
+          if (dw > moved) moved = dw;
+          W[i] = w;
+        }
+        this.stats.sweeps = s + 1;
+        if (s % 4 === 3) {
+          if (s + 1 >= sweeps && moved < C.MOIST_TOL) break;
+          moved = 0;
+          yield;
+        }
       }
     }
     for (let i = 0; i < n; i++) {
@@ -1666,7 +1746,7 @@ export class Climate {
    */
   *groundYear() {
     const n = this.grid.n, s = this.soil, o = s.out, FC = SOIL.FC, CV = SOIL.COVER;
-    potentialEvaporation(this.T12, this.PET12);
+    potentialEvaporation(this.T12, this.PET12, this.landMask);
     const rs = yield* parallel('soilYear', soilYearCells, { soil: s.arrays(), T: this.T12, P: this.P12, PET: this.PET12, cold: !this.soilWarm, SOIL: { ...SOIL } }, n);
     let years = 0, cells = 0;
     for (const r of rs) { years += r.meanYears * r.cells; cells += r.cells; }
@@ -1687,22 +1767,30 @@ export class Climate {
   zonalStats() { const it = this.zonalSteps(); while (!it.next().done); }
   /** `zonalStats` a slice of the cells at a time. */
   *zonalSteps(slice = Math.ceil(this.grid.n / 4)) {
-    const g = this.grid, n = g.n, mph = Array.from({ length: 12 }, (_, m) => monthPhase(m));
+    const g = this.grid, n = g.n;
     const T = new Float64Array(90), Tlo = new Float64Array(90), Thi = new Float64Array(90), P = new Float64Array(90), Pl = new Float64Array(90), La = new Float64Array(90);
     const Tm = new Float64Array(90 * 12), Tf = this.Tf, lapse = CLIMATE.LAPSE;
-    const mc = mph.map(t => Math.cos(2 * Math.PI * t)), ms = mph.map(t => Math.sin(2 * Math.PI * t));
-    const mc2 = mc.map((c, m) => c * c - ms[m] * ms[m]), ms2 = mc.map((c, m) => 2 * ms[m] * c);
+    const ph = this.finishTrig;
+    const mc = ph ? ph.mc : Array.from({ length: 12 }, (_, m) => Math.cos(2 * Math.PI * monthPhase(m)));
+    const ms = ph ? ph.ms : Array.from({ length: 12 }, (_, m) => Math.sin(2 * Math.PI * monthPhase(m)));
+    const mc2 = ph ? ph.mc2 : Array.from({ length: 12 }, (_, m) => mc[m] * mc[m] - ms[m] * ms[m]);
+    const ms2 = ph ? ph.ms2 : Array.from({ length: 12 }, (_, m) => 2 * ms[m] * mc[m]);
+    const T0 = Tf[0], T1 = Tf[1], T2 = Tf[2], T3 = Tf[3], T4 = Tf[4], P0 = this.Pf[0];
+    const band = this.band, area = g.area, elev = this.elevPos, landMask = this.landMask;
+    let pm = 0, lsum = 0, land = 0;
     for (let i = 0; i < n; i++) {
       if (i > 0 && i % slice === 0) yield;
-      const b = this.band[i], a = g.area[i], t0 = Tf[0][i], t1 = Tf[1][i], t2 = Tf[2][i], t3 = Tf[3][i], t4 = Tf[4][i], dz = lapse * this.elevPos[i];
-      for (let m = 0; m < 12; m++) Tm[b * 12 + m] += a * (t0 + t1 * mc[m] - t2 * ms[m] + t3 * mc2[m] - t4 * ms2[m] - dz);
-      P[b] += a * this.Pf[0][i] * 365.25;
-      if (this.landMask[i]) { Pl[b] += a * this.Pf[0][i] * 365.25; La[b] += a; }
+      const b = band[i], a = area[i], t0 = T0[i] - lapse * elev[i], t1 = T1[i], t2 = T2[i], t3 = T3[i], t4 = T4[i];
+      const bo = b * 12;
+      for (let m = 0; m < 12; m++) Tm[bo + m] += a * (t0 + t1 * mc[m] - t2 * ms[m] + t3 * mc2[m] - t4 * ms2[m]);
+      const p0i = P0[i], pa = a * p0i, paY = pa * 365.25;
+      P[b] += paY; pm += pa;
+      if (landMask[i]) { Pl[b] += paY; La[b] += a; lsum += pa; land += a; }
     }
     for (let b = 0; b < 90; b++) {
-      const A = this.bandArea[b] || 1;
+      const A = this.bandArea[b] || 1, bo = b * 12;
       let s = 0, lo = 1e9, hi = -1e9;
-      for (let m = 0; m < 12; m++) { const v = Tm[b * 12 + m] / A; s += v; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      for (let m = 0; m < 12; m++) { const v = Tm[bo + m] / A; s += v; if (v < lo) lo = v; if (v > hi) hi = v; }
       T[b] = s / 12; Tlo[b] = lo; Thi[b] = hi; P[b] /= A; Pl[b] = La[b] > 0 ? Pl[b] / La[b] : NaN;
     }
     let ilo = 1, ihi = -1;
@@ -1710,11 +1798,9 @@ export class Climate {
       let s = 0;
       for (let k = 0; k < 36; k++) s += this.itcz[p * 36 + k];
       s /= 36;
-      ilo = Math.min(ilo, s); ihi = Math.max(ihi, s);
+      if (s < ilo) ilo = s; if (s > ihi) ihi = s;
     }
     this.zonal = { T, Tlo, Thi, P, Pland: Pl, itczLo: ilo * 180 / Math.PI, itczHi: ihi * 180 / Math.PI, hadley: this.stats.hadley };
-    let pm = 0, lsum = 0, land = 0;
-    for (let i = 0; i < n; i++) { pm += this.Pf[0][i] * g.area[i]; if (this.landMask[i]) { lsum += this.Pf[0][i] * g.area[i]; land += g.area[i]; } }
     this.stats.meanP = pm / (4 * Math.PI) * 365.25;
     this.stats.landP = land > 0 ? lsum / land * 365.25 : 0;
   }

@@ -31,7 +31,7 @@
 //                    The operator is lopsided, so it's solved by BiCGSTAB on the CPU (`bicgstab` in
 //                    src/engine/climate.js) and by the GPU's multigrid with the inflow on each
 //                    level's edges (src/gpu/ebm.js), each level's flow from ψ̄ at its own corners.
-import { restrict } from '../grid/transfer.js';
+import { restrict3 } from '../grid/transfer.js';
 import { LaplaceMG, mgcg } from '../grid/multigrid.js';
 
 /** Tunable; tools and tests may change them. */
@@ -40,7 +40,7 @@ export const AIRHEAT = {
   SEASONS: 1,            // the year's mean wind carries the seasons' harmonics too (1), or the mean alone (0)
   CROSS: 1,              // the seasons' winds carry heat (1), or the year's mean wind alone (0)
   RHO_CP: 1206,          // J m⁻³ K⁻¹: air's, at the surface
-  CG: [1e-7, 60, 4],     // ψ's Poisson solves: relative residual, iterations at most (warm-started), a slice's (the flows are ψ's differences, so free of divergence whatever ψ's error; their strength isn't)
+  CG: [1e-5, 60, 4],     // ψ's Poisson solves: relative residual, iterations at most (warm-started), a slice's (the flows are ψ's differences, so free of divergence whatever ψ's error; their strength isn't)
 };
 
 const R = 6.371e6;
@@ -72,19 +72,20 @@ export class AirHeat {
     this.a.fill(0);
     if (!(C.H > 0) || !np) return;
     // Each point's wind on the coarse grid, then its harmonics: (2/np) Σ u e^{−ikθ}, θ at (p + ½)/np of the year.
-    const f6 = c.scratch.f6, uc = new Float64Array(3 * nc), tmp = new Float64Array(nc);
-    const U = Array.from({ length: 5 }, () => new Float64Array(3 * nc));
+    const uc = this.uc || (this.uc = new Float64Array(3 * nc));
+    const U = this.U || (this.U = Array.from({ length: 5 }, () => new Float64Array(3 * nc)));
+    for (let k = 0; k < 5; k++) U[k].fill(0);
+    const U0 = U[0], U1 = U[1], U2 = U[2], U3 = U[3], U4 = U[4], n3 = 3 * nc;
     let any = 0;
     for (let p = 0; p < np; p++) {
       const w = c.windPhase[p], th = 2 * Math.PI * (p + 0.5) / np;
-      for (let d = 0; d < 3; d++) {
-        for (let i = 0; i < n; i++) f6[i] = w[3 * i + d];
-        restrict(c.T, f6, tmp);
-        for (let I = 0; I < nc; I++) uc[3 * I + d] = tmp[I];
+      restrict3(c.T, w, uc);
+      const s0 = 1 / np, s1 = 2 * Math.cos(th) / np, s2 = -2 * Math.sin(th) / np, s3 = 2 * Math.cos(2 * th) / np, s4 = -2 * Math.sin(2 * th) / np;
+      for (let j = 0; j < n3; j++) {
+        const v = uc[j];
+        U0[j] += s0 * v; U1[j] += s1 * v; U2[j] += s2 * v; U3[j] += s3 * v; U4[j] += s4 * v;
+        any += v < 0 ? -v : v;
       }
-      const cf = [1 / np, 2 * Math.cos(th) / np, -2 * Math.sin(th) / np, 2 * Math.cos(2 * th) / np, -2 * Math.sin(2 * th) / np];
-      for (let k = 0; k < 5; k++) { const Uk = U[k], s = cf[k]; for (let j = 0; j < 3 * nc; j++) Uk[j] += s * uc[j]; }
-      for (let j = 0; j < 3 * nc; j++) any += Math.abs(uc[j]);
     }
     if (!(any > 0)) return;
     yield;
@@ -139,20 +140,32 @@ export class AirHeat {
    */
   cross(Tc) {
     const cg = this.c.coarse, nc = cg.n, X = this.X;
-    for (const x of X) x.fill(0);
+    const X0 = X[0], X1 = X[1], X2 = X[2], X3 = X[3], X4 = X[4];
+    X0.fill(0); X1.fill(0); X2.fill(0); X3.fill(0); X4.fill(0);
     if (!this.on || !AIRHEAT.CROSS) return false;
     const k0 = this.k0, [, f1r, f1i, f2r, f2i] = this.F, [T0, T1r, T1i, T2r, T2i] = Tc;
-    for (let I = 0; I < nc; I++) for (let t = cg.nbrOff[I]; t < cg.nbrOff[I + 1]; t++) {
-      const J = cg.nbr[t];
-      if (J < I) continue;   // each edge once, from its lower cell
-      const t0 = 0.5 * (T0[I] + T0[J]), ar = 0.5 * (T1r[I] + T1r[J]), ai = 0.5 * (T1i[I] + T1i[J]), br = 0.5 * (T2r[I] + T2r[J]), bi = 0.5 * (T2i[I] + T2i[J]);
-      const ur = f1r[t], ui = f1i[t], vr = f2r[t], vi = f2i[t];
-      // The product's harmonics less what ū carries: mean ½Re(û₁T̂₁* + û₂T̂₂*); first û₁T̄ + ½(û₁*T̂₂ + û₂T̂₁*); second û₂T̄ + ½û₁T̂₁.
-      const m = 0.5 * (ur * ar + ui * ai + vr * br + vi * bi);
-      const p1r = ur * t0 + 0.5 * (ur * br + ui * bi + vr * ar + vi * ai), p1i = ui * t0 + 0.5 * (ur * bi - ui * br + vi * ar - vr * ai);
-      const p2r = vr * t0 + 0.5 * (ur * ar - ui * ai), p2i = vi * t0 + 0.5 * (ur * ai + ui * ar);
-      const q = [m, p1r, p1i, p2r, p2i];
-      for (let h = 0; h < 5; h++) { const f = k0 * q[h]; X[h][I] -= f; X[h][J] += f; }
+    const off = cg.nbrOff, nbr = cg.nbr;
+    for (let I = 0; I < nc; I++) {
+      const t0I = T0[I], arI = T1r[I], aiI = T1i[I], brI = T2r[I], biI = T2i[I];
+      let x0 = X0[I], x1 = X1[I], x2 = X2[I], x3 = X3[I], x4 = X4[I];
+      for (let t = off[I], e = off[I + 1]; t < e; t++) {
+        const J = nbr[t];
+        if (J < I) continue;   // each edge once, from its lower cell
+        const t0 = 0.5 * (t0I + T0[J]), ar = 0.5 * (arI + T1r[J]), ai = 0.5 * (aiI + T1i[J]), br = 0.5 * (brI + T2r[J]), bi = 0.5 * (biI + T2i[J]);
+        const ur = f1r[t], ui = f1i[t], vr = f2r[t], vi = f2i[t];
+        // The product's harmonics less what ū carries: mean ½Re(û₁T̂₁* + û₂T̂₂*); first û₁T̄ + ½(û₁*T̂₂ + û₂T̂₁*); second û₂T̄ + ½û₁T̂₁.
+        const fm = k0 * 0.5 * (ur * ar + ui * ai + vr * br + vi * bi);
+        const f1 = k0 * (ur * t0 + 0.5 * (ur * br + ui * bi + vr * ar + vi * ai));
+        const f2 = k0 * (ui * t0 + 0.5 * (ur * bi - ui * br + vi * ar - vr * ai));
+        const f3 = k0 * (vr * t0 + 0.5 * (ur * ar - ui * ai));
+        const f4 = k0 * (vi * t0 + 0.5 * (ur * ai + ui * ar));
+        x0 -= fm; X0[J] += fm;
+        x1 -= f1; X1[J] += f1;
+        x2 -= f2; X2[J] += f2;
+        x3 -= f3; X3[J] += f3;
+        x4 -= f4; X4[J] += f4;
+      }
+      X0[I] = x0; X1[I] = x1; X2[I] = x2; X3[I] = x3; X4[I] = x4;
     }
     return true;
   }

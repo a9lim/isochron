@@ -33,7 +33,7 @@ import { shared } from './shared.js';
 const R_M = 6.371e6;
 
 import { nearest } from '../grid/icosphere.js';
-import { restrict, prolong } from '../grid/transfer.js';
+import { restrict, restrict3, prolong } from '../grid/transfer.js';
 import { CLIMATE } from './climate.js';
 import { SEAHEAT, stressSpeed, meanStressCells } from './seaheat.js';
 import { parallel } from './pool.js';
@@ -117,12 +117,8 @@ export class Ocean {
     const tf = this.coarse ? this.tauF : this.tau;
     yield* parallel('meanStress', meanStressCells, { W: c.windPhase, pos: c.grid.pos, tf, SEAHEAT: { ...SEAHEAT } }, fn);
     if (this.coarse) {
-      const [a, b] = this.comp;
-      for (let k = 0; k < 3; k++) {
-        for (let i = 0; i < fn; i++) a[i] = tf[3 * i + k];
-        restrict(c.T, a, b);
-        for (let i = 0; i < n; i++) this.tau[3 * i + k] = b[i];
-      }
+      restrict3(c.T, tf, this.tau);
+      const [a] = this.comp;
       for (let i = 0; i < fn; i++) a[i] = c.landMask[i];
       restrict(c.T, a, this.landC);
       for (let i = 0; i < n; i++) this.sea[i] = this.landC[i] > 0.5 ? 0 : 1;
@@ -147,63 +143,85 @@ export class Ocean {
     const g = this.grid, n = g.n, nbrOff = g.nbrOff, nbr = g.nbr, ell = g.ell, dist = g.dist, A = g.area, dl = this.dl, sea = this.sea, eps = this.eps;
     const scale = R_M * R_M / (2 * CLIMATE.OMEGA * SEAHEAT.RHO_W);   // the spin: the Moon's tides slow it (tides.js)
     const ws = this.ws;
-    for (const k of ['r', 'r0', 'p', 'v', 's', 't', 'b', 'diag']) if (!ws[k]) ws[k] = new Float64Array(n);
-    const { r, r0, p, v, s, t, b, diag } = ws;
+    for (const k of ['r', 'r0', 'p', 'v', 's', 't', 'b', 'invD', 'diagS', 'ph', 'sh']) if (!ws[k]) ws[k] = new Float64Array(n);
+    if (!ws.eW || ws.eW.length !== nbrOff[n]) ws.eW = new Float64Array(nbrOff[n]);
+    if (!ws.seaIdx) ws.seaIdx = new Int32Array(n);
+    const { r, r0, p, v, s, t, b, invD, diagS, ph, sh, eW, seaIdx } = ws;
     const x = this.psi;
+    // Precompute the sea-only operator once: out[i] = diagS[i]*u[i] + sum_k eW[k]*u[nbr[k]] on sea cells.
+    let nSea = 0;
+    for (let i = 0; i < n; i++) {
+      if (!sea[i]) {
+        x[i] = 0; b[i] = 0; r[i] = 0; r0[i] = 0; p[i] = 0; v[i] = 0; ph[i] = 0; sh[i] = 0;
+        continue;
+      }
+      seaIdx[nSea++] = i;
+      b[i] = scale * this.curl[i];
+      const epsA = eps / A[i];
+      let sw = 0, sAll = 0;
+      for (let k = nbrOff[i], e = nbrOff[i + 1]; k < e; k++) {
+        const l = ell[k] / dist[k], w = epsA * l + dl[k];
+        sw += l; sAll += w;
+        eW[k] = sea[nbr[k]] ? w : 0;
+      }
+      diagS[i] = -sAll;
+      invD[i] = -1 / (epsA * sw);
+    }
     const apply = (u, out) => {
-      for (let i = 0; i < n; i++) {
-        if (!sea[i]) { out[i] = u[i]; continue; }
-        let lap = 0, adv = 0;
-        const ui = u[i];
-        for (let k = nbrOff[i], e = nbrOff[i + 1]; k < e; k++) {
-          const j = nbr[k], uj = sea[j] ? u[j] : 0;
-          lap += (ell[k] / dist[k]) * (uj - ui);
-          adv += dl[k] * (uj - ui);
-        }
-        out[i] = eps * lap / A[i] + adv;
+      for (let m = 0; m < nSea; m++) {
+        const i = seaIdx[m];
+        let sum = diagS[i] * u[i];
+        for (let k = nbrOff[i], e = nbrOff[i + 1]; k < e; k++) sum += eW[k] * u[nbr[k]];
+        out[i] = sum;
       }
     };
-    for (let i = 0; i < n; i++) {
-      b[i] = sea[i] ? scale * this.curl[i] : 0;
-      if (!sea[i]) x[i] = 0;
-      let sw = 0;
-      for (let k = nbrOff[i], e = nbrOff[i + 1]; k < e; k++) sw += ell[k] / dist[k];
-      diag[i] = sea[i] ? -eps * sw / A[i] : 1;
-    }
     // BiCGSTAB with a Jacobi preconditioner (right-preconditioned).
     apply(x, r);
     let bn = 0;
-    for (let i = 0; i < n; i++) { r[i] = b[i] - r[i]; r0[i] = r[i]; p[i] = 0; v[i] = 0; bn += b[i] * b[i]; }
+    for (let m = 0; m < nSea; m++) {
+      const i = seaIdx[m];
+      r[i] = b[i] - r[i]; r0[i] = r[i]; p[i] = 0; v[i] = 0; bn += b[i] * b[i];
+    }
     bn = Math.sqrt(bn) || 1;
     let rho = 1, alpha = 1, omega = 1;
-    const ph = ws.ph || (ws.ph = new Float64Array(n)), sh = ws.sh || (ws.sh = new Float64Array(n));
     // Warm-started, at most 120 iterations a cycle: the basins change slowly, and the
     // next cycle carries on from here.
     const maxIt = this.solvedOnce ? 120 : 600;
     this.solvedOnce = true;
+    const tolBn2 = (1e-5 * bn) * (1e-5 * bn);
     for (let it = 0; it < maxIt; it++) {
       let rn = 0;
-      for (let i = 0; i < n; i++) rn += r0[i] * r[i];
+      for (let m = 0; m < nSea; m++) { const i = seaIdx[m]; rn += r0[i] * r[i]; }
       const beta = (rn / rho) * (alpha / omega);
       rho = rn;
-      for (let i = 0; i < n; i++) { p[i] = r[i] + beta * (p[i] - omega * v[i]); ph[i] = p[i] / diag[i]; }
+      for (let m = 0; m < nSea; m++) { const i = seaIdx[m]; const pi = r[i] + beta * (p[i] - omega * v[i]); p[i] = pi; ph[i] = pi * invD[i]; }
       apply(ph, v);
       let rv = 0;
-      for (let i = 0; i < n; i++) rv += r0[i] * v[i];
+      for (let m = 0; m < nSea; m++) { const i = seaIdx[m]; rv += r0[i] * v[i]; }
       alpha = rho / rv;
-      for (let i = 0; i < n; i++) { s[i] = r[i] - alpha * v[i]; sh[i] = s[i] / diag[i]; }
+      for (let m = 0; m < nSea; m++) { const i = seaIdx[m]; const si = r[i] - alpha * v[i]; s[i] = si; sh[i] = si * invD[i]; }
       apply(sh, t);
       let ts = 0, tt = 0;
-      for (let i = 0; i < n; i++) { ts += t[i] * s[i]; tt += t[i] * t[i]; }
+      for (let m = 0; m < nSea; m++) { const i = seaIdx[m]; const ti = t[i]; ts += ti * s[i]; tt += ti * ti; }
       omega = tt > 0 ? ts / tt : 0;
       let res = 0;
-      for (let i = 0; i < n; i++) { x[i] += alpha * ph[i] + omega * sh[i]; r[i] = s[i] - omega * t[i]; res += r[i] * r[i]; }
+      for (let m = 0; m < nSea; m++) {
+        const i = seaIdx[m];
+        x[i] += alpha * ph[i] + omega * sh[i];
+        const ri = s[i] - omega * t[i];
+        r[i] = ri; res += ri * ri;
+      }
       this.iters = it + 1;
-      if (!(Math.sqrt(res) / bn > 1e-5) || !(omega !== 0)) break;
+      if (!(res > tolBn2) || !(omega !== 0)) break;
       if (it % 20 === 19) yield;
     }
     let mx = 0;
-    for (let i = 0; i < n; i++) { if (!Number.isFinite(x[i])) x[i] = 0; if (Math.abs(x[i]) > mx) mx = Math.abs(x[i]); }
+    for (let m = 0; m < nSea; m++) {
+      const i = seaIdx[m];
+      if (!Number.isFinite(x[i])) x[i] = 0;
+      const ax = Math.abs(x[i]);
+      if (ax > mx) mx = ax;
+    }
     this.stats.maxSv = mx / 1e6;
   }
 
@@ -286,33 +304,40 @@ export class Ocean {
       }
       up[i] += -OCEAN.UPWELL * Math.tanh(off);
     }
-    // The steady anomaly, by sweeps (as the moisture's).
-    const T = this.coarse ? c.Tc[0] : c.Tf[0], Tp = this.sst, lam = 1 / OCEAN.RELAX, kap = OCEAN.KAPPA, Akm = R_M * R_M / 1e6;
+    // The steady anomaly, by sweeps (as the moisture's): precompute the static edge advection & diffusion weights once.
+    const T = this.coarse ? c.Tc[0] : c.Tf[0], Tp = this.sst, lam = 1 / OCEAN.RELAX, kap = OCEAN.KAPPA, Akm = R_M * R_M / 1e6, Rkm = R_M / 1000, maxA = OCEAN.MAX_ANOM;
     const order = this.orders || c.orders;
+    const tw = this.tempW || (this.tempW = { invA: new Float64Array(n), bBase: new Float64Array(n), wSelf: new Float64Array(n), wNbr: new Float64Array(nbrOff[n]) });
+    const { invA, bBase, wSelf, wNbr } = tw;
+    for (let i = 0; i < n; i++) {
+      if (!sea[i]) { Tp[i] = 0; continue; }
+      const Ai = g.area[i] * Akm, vix = vel[3 * i], viy = vel[3 * i + 1], viz = vel[3 * i + 2], Ti = T[i];
+      let a = Ai * lam, b = Ai * lam * up[i], self = 0;
+      for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
+        const j = nbr[t];
+        const u = 0.5 * ((vix + vel[3 * j]) * tan[3 * t] + (viy + vel[3 * j + 1]) * tan[3 * t + 1] + (viz + vel[3 * j + 2]) * tan[3 * t + 2]) * 86.4;
+        const wAdv = u < 0 ? -u * ell[t] * Rkm : 0;
+        if (sea[j]) {
+          const kd = kap * ell[t] / dist[t];
+          a += kd + wAdv;
+          if (wAdv > 0) b += wAdv * (T[j] - Ti);
+          wNbr[t] = kd + wAdv;
+        } else {
+          a += wAdv; self += wAdv;
+          wNbr[t] = 0;
+        }
+      }
+      invA[i] = 1 / a; bBase[i] = b; wSelf[i] = self;
+    }
     for (let sweep = 0; sweep < 12; sweep++) {
       const ord = order[sweep & 3];
       for (let k = 0; k < n; k++) {
         const i = ord[k];
-        if (!sea[i]) { Tp[i] = 0; continue; }
-        const Ai = g.area[i] * Akm;
-        let a = Ai * lam, b = Ai * lam * up[i];
-        for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
-          const j = nbr[t];
-          const u = 0.5 * ((vel[3 * i] + vel[3 * j]) * tan[3 * t] + (vel[3 * i + 1] + vel[3 * j + 1]) * tan[3 * t + 1] + (vel[3 * i + 2] + vel[3 * j + 2]) * tan[3 * t + 2]) * 86.4;
-          const L = ell[t] * R_M / 1000, kd = kap * ell[t] / dist[t];
-          const Tj = sea[j] ? T[j] + Tp[j] : T[i] + Tp[i];
-          if (u < 0) b += -u * L * (Tj - T[i]);           // upwind: inflow brings its water's temperature
-          if (sea[j]) { a += kd; b += kd * Tp[j]; }
-        }
-        // Upwind u·∇(T + T′) = Σ_in |u|L (T_i + T′_i − T_j − T′_j)/A: the T′_i part goes to a.
-        let inflow = 0;
-        for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
-          const j = nbr[t];
-          const u = 0.5 * ((vel[3 * i] + vel[3 * j]) * tan[3 * t] + (vel[3 * i + 1] + vel[3 * j + 1]) * tan[3 * t + 1] + (vel[3 * i + 2] + vel[3 * j + 2]) * tan[3 * t + 2]) * 86.4;
-          if (u < 0) inflow += -u * ell[t] * R_M / 1000;
-        }
-        a += inflow;
-        Tp[i] = Math.max(-OCEAN.MAX_ANOM, Math.min(OCEAN.MAX_ANOM, b / a));
+        if (!sea[i]) continue;
+        let b = bBase[i] + wSelf[i] * Tp[i];
+        for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) b += wNbr[t] * Tp[nbr[t]];
+        const v = b * invA[i];
+        Tp[i] = v < -maxA ? -maxA : v > maxA ? maxA : v;
       }
       if (sweep % 4 === 3) yield;
     }

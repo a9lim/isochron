@@ -201,6 +201,7 @@ export class Life {
     let seaA = 0, shelf = 0;
     const hy = new Float64Array(LIFE.BINS), depth = [];
     for (let k = 0; k < LIFE.BINS; k++) depth.push(LIFE.BIN0 + LIFE.BIN * (k + 0.5));
+    const [z0, z1] = LIFE.SHELF_Z, invZ = 1 / (z1 - z0), sT = LIFE.SHELF_T, invW = 1 / LIFE.SHELF_W;
     for (let i = 0; i < n; i++) {
       if (L[i]) continue;
       const a = g.area[i], T = Math.max(-1.8, T0[i] + (sstA ? sstA[i] : 0));
@@ -209,8 +210,7 @@ export class Life {
       hist[b] += a; hT[b] += a * T;
       const z = (tec.seaLevel - tec.elev[i]) * 1000;
       if (z > LIFE.BIN0) hy[Math.min(LIFE.BINS - 1, Math.floor((z - LIFE.BIN0) / LIFE.BIN))] += a;
-      const [z0, z1] = LIFE.SHELF_Z;
-      shelf += a * Math.min(1, Math.max(0, (z1 - z) / (z1 - z0))) * sigmoid((T - LIFE.SHELF_T) / LIFE.SHELF_W);
+      if (z < z1) shelf += a * (z <= z0 ? 1 : (z1 - z) * invZ) * sigmoid((T - sT) * invW);
     }
     let acc = 0, cT = 0, cA = 0, wT = 0, wA = 0, edge = -2;
     for (let b = 0; b < NB; b++) {

@@ -55,14 +55,14 @@ const R_KM = 6371;
 const SEAWARD = 24;   // cells of the sea a coast's sediment may search for room in (seaward)
 const CONTINENTAL = 0.5;
 
-/** A binary min-heap on typed arrays (key Float64, value Int32). */
+/** A 4-ary min-heap on typed arrays (key Float64, value Int32). */
 class Heap {
   constructor(cap) { this.k = new Float64Array(cap); this.v = new Int32Array(cap); this.n = 0; }
   push(key, val) {
     const k = this.k, v = this.v;
     let i = this.n++;
     while (i > 0) {
-      const p = (i - 1) >> 1;
+      const p = (i - 1) >> 2;
       if (k[p] <= key) break;
       k[i] = k[p]; v[i] = v[p]; i = p;
     }
@@ -76,11 +76,13 @@ class Heap {
       const lk = k[n], lv = v[n];
       let i = 0;
       for (;;) {
-        let c = 2 * i + 1;
-        if (c >= n) break;
-        if (c + 1 < n && k[c + 1] < k[c]) c++;
-        if (k[c] >= lk) break;
-        k[i] = k[c]; v[i] = v[c]; i = c;
+        const c0 = (i << 2) + 1;
+        if (c0 >= n) break;
+        let c = c0, ck = k[c0];
+        const end = c0 + 4 < n ? c0 + 4 : n;
+        for (let q = c0 + 1; q < end; q++) if (k[q] < ck) { ck = k[q]; c = q; }
+        if (ck >= lk) break;
+        k[i] = ck; v[i] = v[c]; i = c;
       }
       k[i] = lk; v[i] = lv;
     }
@@ -90,8 +92,9 @@ class Heap {
 
 /**
  * Route water over z. `base` marks outlets (the sea). Fills depressions
- * (priority flood with a small rise ε so filled flats still drain) and gives
- * each cell its steepest-descent receiver on the filled surface.
+ * (priority flood with a small rise ε so filled flats still drain, with an O(1)
+ * FIFO pit queue for depressed cells) and gives each cell its steepest-descent
+ * receiver on the filled surface.
  * Returns { zf, rcv (−1 at outlets), rlen (km to the receiver), order }.
  *
  * The outlets head the order (they have no receivers), and only those beside
@@ -107,30 +110,37 @@ export function route(grid, z, base, out) {
   const seen = out?.seen || new Uint8Array(n);
   const lake = out?.lake || shared(Uint8Array, n);
   const heap = out?.heap || new Heap(n + 8);
+  const pit = out?.pit || new Int32Array(n);
   seen.fill(0); heap.n = 0;
   const EPS = 1e-6;
-  let no = 0;
+  let no = 0, pitHead = 0, pitTail = 0;
   for (let i = 0; i < n; i++) {
     if (!base[i]) continue;
     zf[i] = z[i]; seen[i] = 1; order[no++] = i;
     for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) if (!base[nbr[t]]) { heap.push(z[i], i); break; }
   }
-  while (heap.n > 0) {
-    const c = heap.pop();
+  while (heap.n > 0 || pitHead < pitTail) {
+    const c = pitHead < pitTail && (heap.n === 0 || zf[pit[pitHead]] <= heap.k[0]) ? pit[pitHead++] : heap.pop();
     if (!base[c]) order[no++] = c;
-    const zc = zf[c];
+    const zc = zf[c], zNext = zc + EPS;
     for (let t = nbrOff[c], e = nbrOff[c + 1]; t < e; t++) {
       const j = nbr[t];
       if (seen[j]) continue;
       seen[j] = 1;
-      zf[j] = Math.max(z[j], zc + EPS);
-      heap.push(zf[j], j);
+      const zj = z[j];
+      if (zj <= zNext) {
+        zf[j] = zNext;
+        pit[pitTail++] = j;
+      } else {
+        zf[j] = zj;
+        heap.push(zj, j);
+      }
     }
   }
   // Steepest descent on the filled surface (descentCells: by chunk on the engine's pool where the arrays are shared).
   const x = { nbrOff, nbr, dist, z, base, zf, rcv, rlen, lake };
   if (isShared(z, base, zf, rcv, rlen, lake)) parallelSync('descent', descentCells, x, n); else descentCells(x, 0, n);
-  return { zf, rcv, rlen, order, seen, lake, heap, count: no };
+  return { zf, rcv, rlen, order, seen, lake, heap, pit, count: no };
 }
 
 /** Each cell's steepest descent on the filled surface zf, cells [a, b) (`route`, and the pool's kernel): outlets drain nowhere; a cell filled more than 10 cm is under a lake. */
@@ -215,6 +225,29 @@ function factor(phi) {
  * the other cell's height less this one's, so the scatter's −(flow) on an edge's second cell is this exactly.
  */
 export function diffuseCells(x, a, b) {
+  if (x.cOff) {
+    const { cOff, cNbr, cW, cWT, thick, hc, hn, dT } = x;
+    if (thick) {
+      for (let c = a; c < b; c++) {
+        const hi = hc[c];
+        let dh = 0, dt = dT[c];
+        for (let t = cOff[c], e = cOff[c + 1]; t < e; t++) {
+          const d = hc[cNbr[t]] - hi;
+          dh += cW[t] * d;
+          dt += cWT[t] * d;
+        }
+        hn[c] = hi + dh; dT[c] = dt;
+      }
+    } else {
+      for (let c = a; c < b; c++) {
+        const hi = hc[c];
+        let dh = 0;
+        for (let t = cOff[c], e = cOff[c + 1]; t < e; t++) dh += cW[t] * (hc[cNbr[t]] - hi);
+        hn[c] = hi + dh;
+      }
+    }
+    return;
+  }
   const { C, kap, kapT, loc, off, edge, other, EG, ds, thick, hc, hn, Ac, dT } = x;
   for (let c = a; c < b; c++) {
     const i = C[c], ki = kap[i], ti = kapT[i], hi = hc[c], ac = Ac[c];
@@ -533,15 +566,34 @@ export class Landscape {
         this.dOff[i + 1] = q;
       }
       this.loc = shared(Int32Array, n); this.hc = shared(Float64Array, n); this.hn = shared(Float64Array, n); this.dT = shared(Float64Array, n); this.Ac = shared(Float64Array, n);   // 1 / area (km⁻²)
+      this.cOff = shared(Int32Array, n + 1); this.cNbr = shared(Int32Array, 2 * eg.length);
+      this.cW = shared(Float64Array, 2 * eg.length); this.cWT = shared(Float64Array, 2 * eg.length);
     }
     // The substeps run on the continental cells packed together (local index c, cell C[c]),
-    // which keeps them in cache (scattered over the grid they cost twice as much), and multiply
-    // by each cell's 1/area (dividing cost half again).
+    // with per-edge weights pre-multiplied once before the substep loop.
     const { kap, kapT, C, nc, sub, ds } = this.plan(dt), loc = this.loc, dT = this.dT, Ac = this.Ac;
     let hc = this.hc, hn = this.hn, thick = false;
     for (let c = 0; c < nc; c++) { const i = C[c]; loc[i] = c; hc[c] = h[i]; Ac[c] = 1 / A[i]; dT[c] = 0; if (kapT[i] > 0) thick = true; }
+    const off = this.dOff, edge = this.dEdge, other = this.dOther, EG = this.dEG;
+    const cOff = this.cOff, cNbr = this.cNbr, cW = this.cW, cWT = this.cWT;
+    let pEdge = 0;
+    const halfDs = 0.5 * ds;
+    for (let c = 0; c < nc; c++) {
+      cOff[c] = pEdge;
+      const i = C[c], ki = kap[i], ti = kapT[i], fac = halfDs * Ac[c];
+      for (let t = off[i], e = off[i + 1]; t < e; t++) {
+        const j = other[t], kj = kap[j];
+        if (kj < 0) continue;
+        const fe = fac * EG[edge[t]];
+        cNbr[pEdge] = loc[j];
+        cW[pEdge] = (ki + kj) * fe;
+        if (thick) cWT[pEdge] = (ti + kapT[j]) * fe;
+        pEdge++;
+      }
+    }
+    cOff[nc] = pEdge;
     for (let s = 0; s < sub; s++) {
-      parallelSync('diffuse', diffuseCells, { C, kap, kapT, loc, off: this.dOff, edge: this.dEdge, other: this.dOther, EG: this.dEG, ds, thick, hc, hn, Ac, dT }, nc);
+      parallelSync('diffuse', diffuseCells, { cOff, cNbr, cW, cWT, thick, hc, hn, dT }, nc);
       const t = hc; hc = hn; hn = t;
     }
     // The change into the plates' crust: the surface's gain at sea goes on seaward; then every

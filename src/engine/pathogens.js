@@ -121,12 +121,17 @@ function dFinal(y, z) {
  */
 export function susceptible(s0, dt, b, om, cov, lam, R) {
   const a = b + om, src = b * (1 - cov) + om;
-  if (!(lam > 0) || !(R > 1)) { if (!(a > 0)) return s0; const se = src / a; return se + (s0 - se) * Math.exp(-a * dt); }
-  let lo = 0, hi = 1, s = Math.min(1, Math.max(0, s0));
+  if (!(lam > 0) || !(R > 1)) {
+    if (!(a > 0)) return s0;
+    if (s0 === 1 && cov === 0) return 1;
+    const se = src / a;
+    return se + (s0 - se) * Math.exp(-a * dt);
+  }
+  let lo = 0, hi = 1, s = s0 < 0 ? 0 : s0 > 1 ? 1 : s0;
   for (let i = 0; i < 30; i++) {
     const y = R * s, z = finalSize(y), g = s - s0 - dt * (src - a * s - lam * z * s);
     if (g > 0) hi = s; else lo = s;
-    if (Math.abs(g) < 1e-12 || hi - lo < 1e-12) break;
+    if ((g > -1e-7 && g < 1e-7) || hi - lo < 1e-7) break;
     const gp = 1 + dt * (a + lam * (z + s * R * (y > 1 ? dFinal(y, z) : 0)));
     let sn = s - g / gp;
     if (!(sn > lo && sn < hi)) sn = 0.5 * (lo + hi);
@@ -187,12 +192,19 @@ export class Pathogens {
    * the Old World and the New stay apart). 1 in range, 0 out.
    */
   range(q) {
-    const pp = this.pp, E = pp.E, nL = pp.nL, lo = Math.exp(-0.5 * pp.P.R_ENV * pp.P.R_ENV), out = new Uint8Array(nL), st = [q.c];
-    out[q.c] = 1;
+    const pp = this.pp, E = pp.E, nL = pp.nL, lo = Math.exp(-0.5 * pp.P.R_ENV * pp.P.R_ENV), out = new Uint8Array(nL), ev = new Float32Array(nL), st = [q.c];
+    out[q.c] = 1; ev[q.c] = 1;
     while (st.length) {
       const c = st.pop();
-      for (let e = E.off[c]; e < E.off[c + 1]; e++) { const d = E.nb[e]; if (E.hop[e] || out[d] || !(this.env(q, d) > lo)) continue; out[d] = 1; st.push(d); }
+      for (let e = E.off[c]; e < E.off[c + 1]; e++) {
+        const d = E.nb[e];
+        if (E.hop[e] || out[d]) continue;
+        const v = this.env(q, d);
+        if (!(v > lo)) continue;
+        out[d] = 1; ev[d] = v; st.push(d);
+      }
     }
+    q.envVal = ev;
     return out;
   }
   /** R at c, from its crowding. */
@@ -265,87 +277,114 @@ export class Pathogens {
     this.births(dt, c => pool[c]);
     this.d.fill(0); this.deaths = 0;
     if (!this.live.length) return;
-    const sc = this.sc && this.sc.np === np ? this.sc : (this.sc = { np, N: new Float64Array(np), R: new Float64Array(np), B: new Float64Array(np), A: new Float64Array(np), L: new Float64Array(np), p: new Float64Array(np), pre: new Float64Array(np), ev: new Int8Array(np) });
-    const pN = sc.N, pR = sc.R, pB = sc.B, pA = sc.A, pL = sc.L, pP = sc.p, pre = sc.pre, ev = sc.ev, lam = this.lam, s = this.s, e = this.e, inf = this.inf, r = this.rng;
+    const sc = this.sc && this.sc.np === np ? this.sc : (this.sc = { np, N: new Float64Array(np), B: new Float64Array(np), K0: new Float64Array(np), K1: new Float64Array(np), A: new Float64Array(np), L: new Float64Array(np), p: new Float64Array(np), pre: new Float64Array(np), ev: new Int8Array(np), activePools: new Int32Array(np) });
+    const pN = sc.N, pB = sc.B, pK0 = sc.K0, pK1 = sc.K1, pA = sc.A, pL = sc.L, pP = sc.p, pre = sc.pre, ev = sc.ev, lam = this.lam, s = this.s, e = this.e, inf = this.inf, r = this.rng;
     const KP = routes ? rt.C.K_PATH : 0, NM = routes ? rt.C.N_MEET : 0, pk = routes ? rt.ppart.k : null, pw = routes ? rt.ppart.w : null, mN = routes ? rt.mN : null;
     // Each place's land neighbours in other pools, and their weights, K_LAND κ κ' over its neighbours (once a step).
     const nbO = this.nbO || (this.nbO = new Int32Array(nL + 1)), nbI = this.nbI || (this.nbI = new Int32Array(E.off[nL])), nbW = this.nbW || (this.nbW = new Float64Array(E.off[nL]));
-    let m = 0;
+    const alive = this.alive || (this.alive = new Int32Array(nL));
+    const nbSum = this.nbSum || (this.nbSum = new Float64Array(nL));
+    const vec = H.path, eA = this.eA || (this.eA = new Float64Array(nL));
+    pN.fill(0); pB.fill(0); pK0.fill(0); pK1.fill(0);
+    let m = 0, nAlive = 0;
     for (let c = 0; c < nL; c++) {
       nbO[c] = m;
-      if (!(N[c] > 0)) continue;
-      let dg = 0;
-      for (let e = E.off[c]; e < E.off[c + 1]; e++) if (!E.hop[e]) dg++;
-      for (let e = E.off[c]; e < E.off[c + 1]; e++) {
-        if (E.hop[e]) continue;
-        const nb = E.nb[e];
-        if (!(N[nb] > 0) || pool[nb] === pool[c]) continue;
-        nbI[m] = nb; nbW[m] = P.K_LAND * kap[c] * kap[nb] / dg; m++;
+      const nc = N[c];
+      if (!(nc > 0)) continue;
+      alive[nAlive++] = c;
+      const k = pool[c], kc = kap[c];
+      pN[k] += nc; pB[k] += nc * b[c];
+      const nkc = nc * kc;
+      pK0[k] += nkc; pK1[k] += nkc * vec[c];
+      eA[c] = Math.exp(b[c] * P.A_NURSE);
+      let dg = 0, nbs = 0;
+      for (let ei = E.off[c], ee = E.off[c + 1]; ei < ee; ei++) if (!E.hop[ei]) { dg++; nbs += N[E.nb[ei]]; }
+      nbSum[c] = nbs;
+      if (dg > 0) {
+        const fac = P.K_LAND * kc / dg;
+        for (let ei = E.off[c], ee = E.off[c + 1]; ei < ee; ei++) {
+          if (E.hop[ei]) continue;
+          const nb = E.nb[ei];
+          if (!(N[nb] > 0) || pool[nb] === k) continue;
+          nbI[m] = nb; nbW[m] = fac * kap[nb]; m++;
+        }
       }
     }
     nbO[nL] = m;
-    // Each trading market's partners' journey (years): the route's cost by sail at a ship's speed, by steam where the
-    // pair has industry (the trade's own layers, Routes.trade).
+    const actPools = sc.activePools;
+    let nActPools = 0;
+    for (let k = 0; k < np; k++) if (pN[k] > 0) actPools[nActPools++] = k;
+    // Each trading market's partners' journey (years): cached until trade/routes refresh.
     const Tk = routes ? (this.Tk && this.Tk.length === rt.nm * KP ? this.Tk : (this.Tk = new Float64Array(rt.nm * KP))) : null;
     if (routes) {
-      const mS = rt.mS, mZ = rt.mZ, nu = rt.mNu;
-      for (let k = 0; k < rt.nm; k++) for (let i = 0; i < KP; i++) {
-        const j = pk[k * KP + i];
-        if (j < 0) break;
-        Tk[k * KP + i] = rt.years(k, j, nu ? Math.max(nu[k], nu[j]) : 0, mS ? Math.max(mS[k], mS[j]) : 0, rt.reach(Math.max(mZ[k], mZ[j])));
+      const tkKey = `${rt.nm}|${rt.tTrade}|${rt.key}`;
+      if (this.tkKey !== tkKey) {
+        const mS = rt.mS, mZ = rt.mZ, nu = rt.mNu;
+        for (let k = 0; k < rt.nm; k++) for (let i = 0; i < KP; i++) {
+          const j = pk[k * KP + i];
+          if (j < 0) break;
+          Tk[k * KP + i] = rt.years(k, j, nu ? Math.max(nu[k], nu[j]) : 0, mS ? Math.max(mS[k], mS[j]) : 0, rt.reach(Math.max(mZ[k], mZ[j])));
+        }
+        this.tkKey = tkKey;
       }
     }
-    const Rc = this.Rc, vec = H.path;
-    // Each place's e^{b A_NURSE}, its grown's share's inverse (the virgin soil's, below), once a step.
-    const eA = this.eA || (this.eA = new Float64Array(nL));
-    for (let c = 0; c < nL; c++) eA[c] = Math.exp(b[c] * P.A_NURSE);
+    const Rc = this.Rc, anim = this.anim, wild = this.wild, med = this.med, sick = this.sick, sickNew = this.sickNew, dArr = this.d;
+    const L_INTRO = P.L_INTRO, L_RES = P.L_RES, L_END = P.L_END, V_COV = P.V_COV, K_COLL = P.K_COLL, Q_COLL = P.Q_COLL, K_RE = P.K_RE, G_TRANS = P.G_TRANS;
     for (const q of this.live) {
-      const o = q.slot * nL, D = q.D, om = q.om, R0 = q.R0, x1 = 1 - q.x, x = q.x;
-      pN.fill(0); pR.fill(0); pB.fill(0); pA.fill(0); pL.fill(0);
-      for (let c = 0; c < nL; c++) {
-        if (!(N[c] > 0)) continue;
-        const k = pool[c], n = N[c], R = Rc[c] = R0 * kap[c] * (x1 + x * vec[c]);
-        pN[k] += n; pR[k] += n * R; pB[k] += n * b[c]; pA[k] += n * inf[o + c];
+      const o = q.slot * nL, D = q.D, om = q.om, R0 = q.R0, x1 = 1 - q.x, x = q.x, qr = q.r, qhw = q.hw, qhw1 = 1 - qhw;
+      const qRange = q.range, qEnv = q.envVal;
+      for (let pi = 0; pi < nActPools; pi++) { const k = actPools[pi]; pA[k] = 0; pL[k] = 0; }
+      for (let ai = 0; ai < nAlive; ai++) {
+        const c = alive[ai], ic = inf[o + c];
+        if (ic > 0) pA[pool[c]] += N[c] * ic;
       }
+      const invDG = 1 / (D * G_TRANS);
       // Each pool's persistence (its hosts in contact) and its partners' prevalence.
-      for (let k = 0; k < np; k++) {
-        if (!(pN[k] > 0)) { pP[k] = 0; pre[k] = 0; continue; }
+      for (let pi = 0; pi < nActPools; pi++) {
+        const k = actPools[pi], nk = pN[k];
         // (Where the pool has none infectious its persistence is none, × 1 − e^0, so its hosts in contact aren't
         // needed, and only the partners that have it add to its prevalence: the same sums, skipping their zeros.)
-        let Nc = pN[k], pr = 0;
+        let Nc = nk, pr = 0;
         const here = pA[k] > 0;
         if (k < off) {
+          const base = k * KP;
           for (let i = 0; i < KP; i++) {
-            const j = pk[k * KP + i];
+            const j = pk[base + i];
             if (j < 0) break;
             const has = pN[j] > 0 && pA[j] > 0;
             if (!here && !has) continue;
             // A traveller must arrive while the infection lasts: e^{−T/(D G_TRANS)}, the party carrying G_TRANS generations.
-            const w = pw[k * KP + i] * Math.exp(-Tk[k * KP + i] / (D * P.G_TRANS));
+            const w = pw[base + i] * Math.exp(-Tk[base + i] * invDG);
             Nc += w * (mN[j] + NM);
             if (has) pr += w * pA[j] / pN[j] * D;
           }
-        } else if (here) { const c = k - off; for (let e = E.off[c]; e < E.off[c + 1]; e++) if (!E.hop[e]) Nc += N[E.nb[e]]; }
+        } else if (here) { Nc += nbSum[k - off]; }
         // Persisting needs it there: the pool's infectious at the step's start, I = Σ N inf D, as a soft
-        // presence 1 − e^{−I} (read as the chance of keeping it anywhere it could, a pathogen had been endemic in
-        // every great pool from its birth: none came anywhere new, and no people fell).
-        pP[k] = here ? persistence(Nc, pB[k] / pN[k], om, pR[k] / pN[k], D, P) * (1 - Math.exp(-pA[k] * D)) : 0; pre[k] = pr;
+        // presence 1 − e^{−I}.
+        if (here) {
+          const Rk = R0 * (x1 * pK0[k] + x * pK1[k]) / nk;
+          pP[k] = persistence(Nc, pB[k] / nk, om, Rk, D, P) * (1 - Math.exp(-pA[k] * D));
+        } else pP[k] = 0;
+        pre[k] = pr;
       }
       // Each place's introductions a year from outside its pool: its pool's partners, its land neighbours in
       // other pools, the reservoir.
-      for (let c = 0; c < nL; c++) {
-        if (!(N[c] > 0)) { lam[c] = 0; continue; }
-        const k = pool[c];
+      for (let ai = 0; ai < nAlive; ai++) {
+        const c = alive[ai], k = pool[c];
         let ln = 0;
-        for (let i = nbO[c]; i < nbO[c + 1]; i++) ln += nbW[i] * inf[o + nbI[i]];
-        let l = P.L_INTRO * (pre[k] + ln * D);
-        if (q.r > 0 && (!q.range || q.range[c])) { const hs = this.host(c, q.hw); if (hs > 0) l += P.L_RES * q.r * hs * this.env(q, c); }
-        lam[c] = l; pL[k] += N[c] * l;
+        for (let i = nbO[c], ee = nbO[c + 1]; i < ee; i++) ln += nbW[i] * inf[o + nbI[i]];
+        let l = L_INTRO * (pre[k] + ln * D);
+        if (qr > 0 && (!qRange || qRange[c])) {
+          const hs = qhw * anim[c] + qhw1 * wild[c];
+          if (hs > 0) l += L_RES * qr * hs * (qEnv ? qEnv[c] : this.env(q, c));
+        }
+        lam[c] = l;
+        if (l > 0) pL[k] += N[c] * l;
       }
       // Each pool's introductions as events (rarer than one a step) or as their mean.
-      for (let k = 0; k < np; k++) {
+      for (let pi = 0; pi < nActPools; pi++) {
+        const k = actPools[pi];
         ev[k] = -1;
-        if (!(pN[k] > 0)) continue;
         const le = (1 - pP[k]) * pL[k] / pN[k];
         if (k === q.seed) ev[k] = 1;
         else if (le * dt < 1) ev[k] = le > 0 && r.uniform() < 1 - Math.exp(-le * dt) ? 1 : 0;
@@ -353,41 +392,39 @@ export class Pathogens {
       q.seed = -1;
       // Each place's susceptibles over the step; its infections and deaths.
       let cases = 0, dead = 0;
-      const vacE = Math.exp(-om / P.OM_VAC);
+      const vacE = Math.exp(-om / P.OM_VAC), vCovE = V_COV * vacE, invDt = 1 / dt;
       for (let c = 0; c < nL; c++) {
-        if (!(N[c] > 0)) { inf[o + c] = 0; continue; }
-        const k = pool[c], R = Rc[c], p = pP[k], s0 = s[o + c], bc = b[c], e0 = e[o + c];
-        const lmf = p * P.L_END + (ev[k] < 0 ? (1 - p) * lam[c] : 0), cov = P.V_COV * this.med[c] * vacE;
+        const nc = N[c];
+        if (!(nc > 0)) { inf[o + c] = 0; continue; }
+        const k = pool[c], p = pP[k], evk = ev[k], s0 = s[o + c], e0 = e[o + c];
+        const lmf = p * L_END + (evk < 0 ? (1 - p) * lam[c] : 0), cov = vCovE * med[c];
         // (A place it has never reached, with nothing coming in and no one vaccinated, stays as it is: s 1, e 0,
         // no case. The step below would leave it so to the bit.)
-        if (lmf === 0 && ev[k] !== 1 && s0 === 1 && e0 === 0 && cov === 0) { inf[o + c] = 0; continue; }
+        if (lmf === 0 && evk !== 1 && s0 === 1 && e0 === 0 && cov === 0) { inf[o + c] = 0; continue; }
+        const R = R0 * kap[c] * (x1 + x * vec[c]), bc = b[c];
         // The step's infections are backward Euler's own flux, dt λ Z(R s₁) s₁ (vaccination isn't infection),
         // the naive's dt λ Z (1 − e₁) of them; the never-exposed share by backward Euler at the same rate.
         let s1 = susceptible(s0, dt, bc, om, cov, lmf, R);
         const lz = lmf > 0 && R > 1 ? lmf * finalSize(R * s1) : 0;
-        let e1 = (e[o + c] + dt * (bc * cov + lz)) / (1 + dt * (bc + lz));
+        let e1 = (e0 + dt * (bc * cov + lz)) / (1 + dt * (bc + lz));
         let I = dt * lz * s1, In = dt * lz * (1 - e1);
-        if (ev[k] === 1 && R * s1 > 1) { const z = finalSize(R * s1), x = s1 * z, xn = Math.max(0, 1 - e1) * z; s1 -= x; e1 += xn; I += x; In += xn; }
+        if (evk === 1 && R * s1 > 1) { const z = finalSize(R * s1), x0 = s1 * z, xn = (1 - e1 > 0 ? 1 - e1 : 0) * z; s1 -= x0; e1 += xn; I += x0; In += xn; }
         if (!(I > 0)) I = 0;
-        In = Math.min(Math.max(0, In), I);
-        e1 = Math.min(1, Math.max(e1, 1 - s1));
-        s[o + c] = s1; e[o + c] = e1; inf[o + c] = I / dt;
-        // The virgin-soil excess by the place's virgin soil: its grown people taken sick for the first time, this
-        // pathogen's and its recent ones' (fading over T_SICK). With no ages, the exposed are taken to be the
-        // grown first: the grown's never-exposed share 1 − e e^{b A_NURSE} (those older than A_NURSE are e^{−b A}
-        // of a people whose deaths match its births), × the never-exposed's attack this step. A crowd's
-        // endemic pathogens and those back within a generation find its grown immune, whose children they take;
-        // a pathogen new to the place, or gone from it longer than a life, takes all ages at once: one plague costs
-        // little past its own toll, a run of them within T_SICK (a package of the Old World's, the sick nursing
-        // the sick) much more.
-        // (Only the introduced cases: those an endemic pool keeps among its own, p L_END of the force, aren't
-        // virgin soil, whatever its age.)
-        const intro = ev[k] === 1 ? 1 : ev[k] < 0 && lmf > 0 ? (1 - p) * lam[c] / lmf : 0;
-        const vs = intro > 0 ? intro * Math.max(0, 1 - e0 * eA[c]) * Math.min(1, In / Math.max(1e-12, 1 - e0)) : 0, sk = Math.min(1, this.sick[c] + vs), dd = Math.min(I, q.v * (1 + P.K_COLL * Math.pow(sk, P.Q_COLL) * (1 - this.med[c])) * (In + P.K_RE * (I - In)));
-        this.sickNew[c] += vs;
-        this.d[c] += dd / dt; cases += I * N[c]; dead += dd * N[c];
+        if (In < 0) In = 0; else if (In > I) In = I;
+        const m1 = 1 - s1;
+        if (e1 < m1) e1 = m1;
+        if (e1 > 1) e1 = 1;
+        s[o + c] = s1; e[o + c] = e1; inf[o + c] = I * invDt;
+        const intro = evk === 1 ? 1 : evk < 0 && lmf > 0 ? (1 - p) * lam[c] / lmf : 0;
+        const vs = intro > 0 ? intro * Math.max(0, 1 - e0 * eA[c]) * Math.min(1, In / Math.max(1e-12, 1 - e0)) : 0;
+        const sk0 = sick[c] + vs, sk = sk0 < 1 ? sk0 : 1;
+        const coll = sk > 0 ? 1 + K_COLL * Math.pow(sk, Q_COLL) * (1 - med[c]) : 1;
+        let dd = q.v * coll * (In + K_RE * (I - In));
+        if (dd > I) dd = I;
+        sickNew[c] += vs;
+        dArr[c] += dd * invDt; cases += I * nc; dead += dd * nc;
       }
-      q.cases += cases; q.dead += dead; this.deaths += dead; q.rate = cases / dt;
+      q.cases += cases; q.dead += dead; this.deaths += dead; q.rate = cases * invDt;
       if (q.rate > q.peak) q.peak = q.rate;
       if (cases >= 1) q.last = pp.t + dt;
     }

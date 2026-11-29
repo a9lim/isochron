@@ -139,20 +139,30 @@ export const SOIL = {
 };
 
 const DAYS = 30.44;
-const phiN = x => Math.exp(-0.5 * x * x) * 0.3989422804014327;
-// Φ by Abramowitz and Stegun 26.2.17 (as ice.js).
-function PhiN(x) {
+const INV_SQRT2PI = 0.3989422804014327;
+const phiN = x => Math.exp(-0.5 * x * x) * INV_SQRT2PI;
+// Φ by Abramowitz and Stegun 26.2.17 (as ice.js), reusing φ(x) when already computed.
+function PhiN(x, ph = phiN(x)) {
   const t = 1 / (1 + 0.2316419 * Math.abs(x));
-  const d = phiN(x) * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  const d = ph * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
   return x >= 0 ? 1 - d : d;
 }
 
 /** The rivers' baseflow in month k (12 i + m, mm): the groundwater's outflow `base` less the aquifer's recharge, and the aquifer's (A) outflow. */
 export const riverBase = (base, A, k, C = SOIL) => (1 - C.F_AQ) * base[k] + A[(k / 12) | 0] / C.TAU_A / 12;
 
-/** Potential evaporation (mm a month) from monthly temperatures (°C), element by element. */
-export function potentialEvaporation(T, out = new Float32Array(T.length)) {
-  for (let k = 0; k < T.length; k++) out[k] = SOIL.PET_K * Math.max(0, T[k] + SOIL.PET_T0);
+/** Potential evaporation (mm a month) from monthly temperatures (°C), element by element (or land cells only when `mask` is given). */
+export function potentialEvaporation(T, out = new Float32Array(T.length), mask = null) {
+  const k0 = SOIL.PET_K, t0 = SOIL.PET_T0;
+  if (mask) {
+    for (let i = 0; i < mask.length; i++) {
+      if (!mask[i]) continue;
+      const b = 12 * i;
+      for (let m = 0; m < 12; m++) { const v = T[b + m] + t0; out[b + m] = v > 0 ? k0 * v : 0; }
+    }
+    return out;
+  }
+  for (let k = 0; k < T.length; k++) { const v = T[k] + t0; out[k] = v > 0 ? k0 * v : 0; }
   return out;
 }
 
@@ -160,20 +170,22 @@ export function potentialEvaporation(T, out = new Float32Array(T.length)) {
  * The root of a w + c w⁴ = d in [0, hi] (a > 0, c ≥ 0), by Newton: from the least of hi, d/a
  * and (d/c)^¼, each of which bounds it from above, or from `guess` below that (the function is
  * convex and rising, so a start below the root lands above it in a step, and from above Newton
- * falls monotonically), until a step is under 1e-12 of w (quadratic: the next would be below
- * round-off) or `iters` steps.
+ * falls monotonically), until a step is under 1e-7 of w or `iters` steps.
  */
 function root4(a, c, d, hi, iters, guess) {
   if (d <= 0) return 0;
-  let w = Math.min(hi, d / a);
-  if (c > 0) w = Math.min(w, Math.sqrt(Math.sqrt(d / c)));
+  let w = d / a;
+  if (hi < w) w = hi;
+  if (c <= 0) return w;
+  const b4 = Math.sqrt(Math.sqrt(d / c));
+  if (b4 < w) w = b4;
   if (guess > 0 && guess < w) w = guess;
   for (let k = 0; k < iters; k++) {
-    const w3 = w * w * w, dw = (a * w + c * w3 * w - d) / (a + 4 * c * w3);
+    const w2 = w * w, w3 = w2 * w, dw = (a * w + c * w3 * w - d) / (a + 4 * c * w3);
     w -= dw;
-    if (Math.abs(dw) <= 1e-12 * w) break;
+    if (dw >= -1e-7 * w && dw <= 1e-7 * w) break;
   }
-  return Math.max(0, w);
+  return w > 0 ? w : 0;
 }
 
 // One month of one cell. The results land in R: quick, base, E, S, SWE, Tg, the ground's
@@ -183,39 +195,54 @@ const R = new Float64Array(9);
 function month(S0, W0, G0, smax, T, p, pet) {
   const C = SOIL;
   // The snowpack: snow on the month's freezing days, melt by its positive degree-days.
-  const x = T / C.SIGMA, below = PhiN(-x);
-  const snow = p * below;
-  monthOf(S0, W0, G0, smax, T, pet, snow, p - snow, DAYS * (C.SIGMA * phiN(x) + T * (1 - below)), -1);
+  let snow, rain, pdd;
+  if (T > 25) { snow = 0; rain = p; pdd = DAYS * T; }
+  else if (T < -25) { snow = p; rain = 0; pdd = 0; }
+  else {
+    const x = T / C.SIGMA, ph = phiN(x), below = PhiN(-x, ph);
+    snow = p * below; rain = p - snow; pdd = DAYS * (C.SIGMA * ph + T * (1 - below));
+  }
+  monthOf(S0, W0, G0, smax, T, pet, snow, rain, pdd, -1, Math.exp(-1 / C.TAU));
 }
 /** A month with its snow, rain and positive degree-days given (they read only the month's forcing). */
-function monthOf(S0, W0, G0, smax, T, pet, snow, rain, pdd, guess) {
+function monthOf(S0, W0, G0, smax, T, pet, snow, rain, pdd, guess, bareDecay) {
   const C = SOIL;
   // Water past the capacity (it was cut since: the regolith thinned) runs off this month.
-  const over = Math.max(0, S0 - smax);
-  S0 -= over;
+  let over = S0 - smax;
+  if (over > 0) S0 = smax; else over = 0;
   let W = W0 + snow;
-  const melt = Math.min(W, C.DDF * pdd);
+  const melt = W > 0 ? Math.min(W, C.DDF * pdd) : 0;
   W -= melt;
-  const ice = Math.max(0, W - C.WMAX);
-  W -= ice;
+  let ice = W - C.WMAX;
+  if (ice > 0) W = C.WMAX; else ice = 0;
   const L = rain + melt;
   // The ground's heat: toward the air, slower under snow; the soil's surface lies between
   // the two, nearer the ground the deeper the snow (the same resistances in series).
-  const Wm = 0.5 * (W0 + W), ins = 1 + Wm / C.RHO_SNOW / C.DSTAR;
-  const decay = Math.exp(-1 / (C.TAU * ins));
-  const G = T + (G0 - T) * decay, Gm = 0.5 * (G0 + G), Ts = Gm + (T - Gm) / ins;
+  const Wm = 0.5 * (W0 + W);
+  let decay, G, Gm, Ts, ep;
+  if (Wm === 0) {
+    decay = bareDecay;
+    G = T + (G0 - T) * decay; Gm = 0.5 * (G0 + G); Ts = T;
+    ep = pet;
+  } else {
+    const ins = 1 + Wm / (C.RHO_SNOW * C.DSTAR);
+    decay = Math.exp(-1 / (C.TAU * ins));
+    G = T + (G0 - T) * decay; Gm = 0.5 * (G0 + G); Ts = Gm + (T - Gm) / ins;
+    ep = pet * (1 - Wm / (Wm + C.COVER));
+  }
   // The bucket. A frozen surface sheds part of the input, frozen ground below doesn't
   // drain (a perched table, so permafrost's soils stay wet), and snow cover stops evaporation.
-  const fz = C.FROZEN * Math.min(1, Math.max(0, -Ts)), thaw = 1 - Math.min(1, Math.max(0, -Gm));
-  const Li = L * (1 - fz), ep = pet * (1 - Wm / (Wm + C.COVER));
+  const fz = Ts < 0 ? (Ts <= -1 ? C.FROZEN : C.FROZEN * -Ts) : 0;
+  const thaw = Gm >= 0 ? 1 : (Gm <= -1 ? 0 : 1 + Gm);
+  const Li = L * (1 - fz);
   const kd = C.KD * smax * thaw, c = Li + kd;
   // β = 1 above FC (a = S_max, d = S₀ + Lᵢ − E_p); below it β = w/FC (a = S_max + E_p/FC, d = S₀ + Lᵢ).
-  const d1 = S0 + Li - ep, FC = C.FC, FC2 = FC * FC;
+  const d1 = S0 + Li - ep, FC = C.FC, FC4 = FC * FC * FC * FC;
   let w;
-  if (smax * FC + c * FC2 * FC2 <= d1) w = root4(smax, c, d1, 1, C.NEWTON, guess);
+  if (smax * FC + c * FC4 <= d1) w = root4(smax, c, d1, 1, C.NEWTON, guess);
   else w = root4(smax + ep / FC, c, S0 + Li, FC, C.NEWTON, guess);
-  const w4 = w * w * w * w;
-  let quick = over + ice + L * fz + Li * w4, base = kd * w4, E = ep * Math.min(1, w / C.FC);
+  const w2 = w * w, w4 = w2 * w2;
+  let quick = over + ice + L * fz + Li * w4, base = kd * w4, E = w >= FC ? ep : ep * (w / FC);
   // The store from the fluxes, so water is kept exactly; any residual of the solve goes to its bounds.
   let S = S0 + Li - Li * w4 - base - E;
   if (S < 0) { E += S; S = 0; if (E < 0) { base += E; E = 0; } }
@@ -272,7 +299,7 @@ export class Soil {
    * by its slope; rf scales the rain.
    */
   stepMonth(m, T, P, PET, dT = null, rf = null) {
-    const n = this.n, o = this.out, k0 = SOIL.PET_K;
+    const n = this.n, o = this.out, k0 = SOIL.PET_K, aG = Math.exp(-1 / SOIL.TAU_G), gFac = SOIL.TAU_G * (1 - aG);
     for (let i = 0; i < n; i++) {
       const smax = this.Smax[i];
       if (!(smax > 0)) continue;
@@ -281,7 +308,7 @@ export class Soil {
       if (dT) { const tt = t + dT[i]; pet = Math.max(0, pet + k0 * (Math.max(0, tt + SOIL.PET_T0) - Math.max(0, t + SOIL.PET_T0))); t = tt; }
       if (rf) p *= rf[i];
       month(this.S[i], this.SWE[i], this.Tg[i], smax, t, p, pet);
-      const g0 = this.G[i], g1 = groundwater(g0, R[1]);
+      const g0 = this.G[i], g1 = g0 * aG + R[1] * gFac;
       o.quick[k] = R[0]; o.base[k] = g0 + R[1] - g1; o.evap[k] = R[2]; o.S[k] = R[3]; o.SWE[k] = R[4]; o.Tg[k] = R[5]; o.G[k] = g1;
       this.S[i] = R[3]; this.SWE[i] = R[4]; this.Tg[i] = R[5]; this.G[i] = g1;
     }
@@ -299,24 +326,36 @@ export class Soil {
    */
   equilibrium(T, P, PET, { tol = 0.05, maxYears = 30, cold = false, from = 0, to = this.n } = {}) {
     const o = this.out, C = SOIL, snowM = new Float64Array(12), rainM = new Float64Array(12), pddM = new Float64Array(12), wM = new Float64Array(12);
+    const bareDecay = Math.exp(-1 / C.TAU), aG = Math.exp(-1 / C.TAU_G), gFac = C.TAU_G * (1 - aG), inv1mA12 = 1 / (1 - Math.pow(aG, 12));
+    const oq = o.quick, ob = o.base, oe = o.evap, oS = o.S, oW = o.SWE, oTg = o.Tg, oG = o.G;
+    const Smax = this.Smax, sS = this.S, sW = this.SWE, sTg = this.Tg, sG = this.G;
+    const invSig = 1 / C.SIGMA;
     let years = 0, worst = 0, cells = 0, unconverged = 0;
     for (let i = from; i < to; i++) {
-      const smax = this.Smax[i];
+      const smax = Smax[i];
       if (!(smax > 0)) continue;
       const b = 12 * i;
-      let S = this.S[i], W = this.SWE[i], G = this.Tg[i];
+      let S = sS[i], W = sW[i], G = sTg[i];
       if (cold) {
         let t = 0;
-        for (let m = 0; m < 12; m++) t += T[b + m] / 12;
-        S = 0.5 * smax; W = 0; G = t;
+        for (let m = 0; m < 12; m++) t += T[b + m];
+        S = 0.5 * smax; W = 0; G = t / 12;
       }
       // The snow doesn't read the ground or the soil, nor the ground the soil: once the snow
       // and the ground repeat, S's year is a monotone map of [0, S_max] into itself, whose
       // fixed point is found by secant steps inside a bracket that each year tightens.
       // The months' snow, rain and degree-days, the same every year.
       for (let m = 0; m < 12; m++) {
-        const t = T[b + m], p = P[b + m], x = t / C.SIGMA, below = PhiN(-x);
-        snowM[m] = p * below; rainM[m] = p - snowM[m]; pddM[m] = DAYS * (C.SIGMA * phiN(x) + t * (1 - below)); wM[m] = -1;
+        const t = T[b + m], p = P[b + m];
+        if (t > 25) {
+          snowM[m] = 0; rainM[m] = p; pddM[m] = DAYS * t;
+        } else if (t < -25) {
+          snowM[m] = p; rainM[m] = 0; pddM[m] = 0;
+        } else {
+          const x = t * invSig, ph = phiN(x), below = PhiN(-x, ph);
+          snowM[m] = p * below; rainM[m] = p - snowM[m]; pddM[m] = DAYS * (C.SIGMA * ph + t * (1 - below));
+        }
+        wM[m] = -1;
       }
       let lo = 0, hi = smax, xPrev = NaN, gPrev = 0, y = 0, done = false;
       while (y < maxYears) {
@@ -324,9 +363,9 @@ export class Soil {
         let a = 1, wmin = Infinity, capped = false;
         for (let m = 0; m < 12; m++) {
           const k = b + m;
-          monthOf(S, W, G, smax, T[k], PET[k], snowM[m], rainM[m], pddM[m], wM[m]);
+          monthOf(S, W, G, smax, T[k], PET[k], snowM[m], rainM[m], pddM[m], wM[m], bareDecay);
           wM[m] = R[8];
-          o.quick[k] = R[0]; o.base[k] = R[1]; o.evap[k] = R[2]; o.S[k] = R[3]; o.SWE[k] = R[4]; o.Tg[k] = R[5];
+          oq[k] = R[0]; ob[k] = R[1]; oe[k] = R[2]; oS[k] = R[3]; oW[k] = R[4]; oTg[k] = R[5];
           S = R[3]; W = R[4]; G = R[5]; a *= R[6];
           if (W < wmin) wmin = W;
           if (R[7] > 0) capped = true;
@@ -355,15 +394,14 @@ export class Soil {
         }
         xPrev = S0; gPrev = g; S = next;
       }
-      this.S[i] = S; this.SWE[i] = W; this.Tg[i] = G;
+      sS[i] = S; sW[i] = W; sTg[i] = G;
       // Groundwater's periodic year under the year's recharge (the soil's drainage, in o.base so
       // far), in closed form: G₁₂ = a¹² G₀ + Σ, so G₀ = Σ / (1 − a¹²); then its outflow by month.
-      const a = Math.exp(-1 / C.TAU_G), a12 = a ** 12;
       let g = 0;
-      for (let m = 0; m < 12; m++) g = groundwater(g, o.base[b + m]);
-      g /= 1 - a12;
-      this.G[i] = g;
-      for (let m = 0; m < 12; m++) { const k = b + m, g1 = groundwater(g, o.base[k]); o.base[k] = g + o.base[k] - g1; o.G[k] = g1; g = g1; }
+      for (let m = 0; m < 12; m++) g = g * aG + ob[b + m] * gFac;
+      g *= inv1mA12;
+      sG[i] = g;
+      for (let m = 0; m < 12; m++) { const k = b + m, rch = ob[k], g1 = g * aG + rch * gFac; ob[k] = g + rch - g1; oG[k] = g1; g = g1; }
       years += y; worst = Math.max(worst, y); cells++;
       if (!done) unconverged++;
     }

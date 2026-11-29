@@ -217,9 +217,19 @@ export class GpuMoisture {
     const ub = new ArrayBuffer(16);
     new Uint32Array(ub)[0] = n; new Float32Array(ub).set([ca, cr, pmax], 1);
     dev.queue.writeBuffer(this.U, 0, ub);
-    dev.queue.writeBuffer(this.WIND, 0, wind instanceof Float32Array ? wind : Float32Array.from(wind));
+    let w32 = wind;
+    if (!(wind instanceof Float32Array)) {
+      w32 = this.wind32 || (this.wind32 = new Float32Array(3 * n));
+      w32.set(wind);
+    }
+    dev.queue.writeBuffer(this.WIND, 0, w32);
     dev.queue.writeBuffer(this.TB, 0, tb);
-    dev.queue.writeBuffer(this.A, 0, W instanceof Float32Array ? W : Float32Array.from(W));
+    let a32 = W;
+    if (!(W instanceof Float32Array)) {
+      a32 = this.w32 || (this.w32 = new Float32Array(n));
+      a32.set(W);
+    }
+    dev.queue.writeBuffer(this.A, 0, a32);
     const enc = dev.createCommandEncoder(), pass = enc.beginComputePass(), x = Math.ceil(n / 64);
     pass.setPipeline(this.KP.pipeline); pass.setBindGroup(0, this.pack); pass.dispatchWorkgroups(x);
     pass.setPipeline(this.K.pipeline);

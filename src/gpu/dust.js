@@ -63,7 +63,7 @@ export class GpuDust {
   }
 
   /** Upload the packed coefficients and the warm start (dust.L), run `passes` Jacobi passes, read the loads back into dust.L. */
-  async solve(passes = this.dust.warm ? this.dust.P.GPU_PASSES : 4 * this.dust.P.GPU_PASSES) {
+  async solve(passes = this.dust.warm ? this.dust.P.GPU_PASSES : 3 * this.dust.P.GPU_PASSES) {
     const dev = this.device, d = this.dust, nbins = d.nb, v = this.vec, m = this.m;
     dev.queue.writeBuffer(this.co, 0, d.co);
     dev.queue.writeBuffer(this.src, 0, d.src);

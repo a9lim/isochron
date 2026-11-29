@@ -105,12 +105,12 @@ export const VEG = {
   P_BROWSE: 1000, W_BROWSE: 200,    // mm/yr above which the herds thin
 };
 
-const R_M = 6.371e6, MONTH_DAYS = 30.44;
-const phiN = x => Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
-// Φ by Abramowitz and Stegun 26.2.17 (as ice.js).
-function PhiN(x) {
+const R_M = 6.371e6, MONTH_DAYS = 30.44, INV_SQRT2PI = 0.3989422804014327;
+const phiN = x => Math.exp(-0.5 * x * x) * INV_SQRT2PI;
+// Φ by Abramowitz and Stegun 26.2.17 (as ice.js), reusing φ(x) when already computed.
+function PhiN(x, ph = phiN(x)) {
   const t = 1 / (1 + 0.2316419 * Math.abs(x));
-  const d = phiN(x) * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  const d = ph * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
   return x >= 0 ? 1 - d : d;
 }
 const sigmoid = x => 1 / (1 + Math.exp(-x));
@@ -118,9 +118,18 @@ const sigmoid = x => 1 / (1 + Math.exp(-x));
 /** Growing degree-days above `base` from twelve monthly means (°C), the days spread normally by sigma. */
 export function gdd(tm, base = 0, sigma = VEG.SIGMA) {
   let s = 0;
-  for (let m = 0; m < 12; m++) {
-    const mu = tm[m] - base;
-    s += sigma > 0 ? sigma * phiN(mu / sigma) + mu * PhiN(mu / sigma) : Math.max(0, mu);
+  if (sigma > 0) {
+    const invS = 1 / sigma, lim = 5 * sigma;
+    for (let m = 0; m < 12; m++) {
+      const mu = tm[m] - base;
+      if (mu >= lim) s += mu;
+      else if (mu > -lim) {
+        const x = mu * invS, ph = phiN(x);
+        s += sigma * ph + mu * PhiN(x, ph);
+      }
+    }
+  } else {
+    for (let m = 0; m < 12; m++) { const mu = tm[m] - base; if (mu > 0) s += mu; }
   }
   return MONTH_DAYS * s;
 }
@@ -161,9 +170,17 @@ export function equilibrium(G0, P, soil = -1, out = [0, 0]) {
 
 /** Warm dry months in a year of twelve monthly rains (mm) and means (°C), soft: each month under P_DRY and above T_DRY counts. */
 export function dryMonths(p12, t12, o = 0) {
-  const V = VEG;
+  const V = VEG, pDry = V.P_DRY, invWp = 1 / V.W_DRY, tDry = V.T_DRY, invWt = 1 / V.W_TDRY;
   let d = 0;
-  for (let m = 0; m < 12; m++) d += sigmoid((V.P_DRY - p12[o + m]) / V.W_DRY) * sigmoid((t12[o + m] - V.T_DRY) / V.W_TDRY);
+  for (let m = 0; m < 12; m++) {
+    const zp = (pDry - p12[o + m]) * invWp;
+    if (zp < -12) continue;
+    const zt = (t12[o + m] - tDry) * invWt;
+    if (zt < -12) continue;
+    const sp = zp > 12 ? 1 : 1 / (1 + Math.exp(-zp));
+    const st = zt > 12 ? 1 : 1 / (1 + Math.exp(-zt));
+    d += sp * st;
+  }
   return d;
 }
 

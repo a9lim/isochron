@@ -21,27 +21,35 @@ const SLOW = 0.3 / 637.1;      // rad/Myr: under 0.3 cm/yr a boundary is drawn a
 const OBLIQUE = 0.42;          // |across| / |relative| beyond which a boundary opens or closes
 const RUN = 4;                 // half-window (points) of the running mean along the line
 
+const lineScratch = new WeakMap();
+
 export function traceBoundaries(tec) {
   const g = tec.grid, n = g.n, nbrOff = g.nbrOff, nbr = g.nbr, corner = g.corner, owner = tec.owner;
   // Boundary edges, each oriented with its left cell (CCW around `left`).
   const eC0 = [], eC1 = [], eL = [], eR = [];
   for (let i = 0; i < n; i++) {
-    const o = nbrOff[i], d = nbrOff[i + 1] - o;
+    const oi = owner[i], o = nbrOff[i], d = nbrOff[i + 1] - o;
     for (let k = 0; k < d; k++) {
       const j = nbr[o + k];
-      if (j < i || owner[j] === owner[i]) continue;
+      if (j < i || owner[j] === oi) continue;
       eC0.push(corner[o + (k + d - 1) % d]); eC1.push(corner[o + k]); eL.push(i); eR.push(j);
     }
   }
   const m = eC0.length;
-  // Corner → incident boundary edges (at most 3).
-  const inc = new Int32Array(3 * g.nf).fill(-1), deg = new Uint8Array(g.nf);
+  // Corner → incident boundary edges (at most 3), reusing per-grid scratch and touching only active corners.
+  let sc = lineScratch.get(g);
+  if (!sc) { sc = { inc: new Int32Array(3 * g.nf), deg: new Uint8Array(g.nf) }; lineScratch.set(g, sc); }
+  const { inc, deg } = sc, touched = [];
   for (let e = 0; e < m; e++) {
     const c0 = eC0[e], c1 = eC1[e];
-    if (deg[c0] < 3) inc[3 * c0 + deg[c0]] = e;
-    deg[c0]++;
-    if (deg[c1] < 3) inc[3 * c1 + deg[c1]] = e;
-    deg[c1]++;
+    const d0 = deg[c0];
+    if (d0 === 0) touched.push(c0);
+    if (d0 < 3) inc[3 * c0 + d0] = e;
+    deg[c0] = d0 + 1;
+    const d1 = deg[c1];
+    if (d1 === 0) touched.push(c1);
+    if (d1 < 3) inc[3 * c1 + d1] = e;
+    deg[c1] = d1 + 1;
   }
   const used = new Uint8Array(m);
   const lines = [];
@@ -58,18 +66,21 @@ export function traceBoundaries(tec) {
       c = next;
       if (deg[c] !== 2) break;
       let ne = -1;
-      for (let s = 0; s < 2; s++) { const x = inc[3 * c + s]; if (x >= 0 && !used[x]) ne = x; }
+      for (let s = 0; s < 2; s++) { const x = inc[3 * c + s]; if (!used[x]) ne = x; }
       if (ne < 0) break;
       e = ne;
     }
     lines.push(build(tec, corners, cells, closed && corners[0] === corners[corners.length - 1]));
   };
 
-  for (let c = 0; c < g.nf; c++) {
-    if (deg[c] === 0 || deg[c] === 2) continue;
-    for (let s = 0; s < Math.min(3, deg[c]); s++) { const e = inc[3 * c + s]; if (e >= 0 && !used[e]) walk(c, e, false); }
+  for (let t = 0; t < touched.length; t++) {
+    const c = touched[t], dc = deg[c];
+    if (dc === 2) continue;
+    const lim = dc < 3 ? dc : 3;
+    for (let s = 0; s < lim; s++) { const e = inc[3 * c + s]; if (!used[e]) walk(c, e, false); }
   }
   for (let e = 0; e < m; e++) if (!used[e]) walk(eC0[e], e, true);
+  for (let t = 0; t < touched.length; t++) deg[touched[t]] = 0;
   return lines;
 }
 

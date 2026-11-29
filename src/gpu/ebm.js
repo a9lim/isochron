@@ -249,8 +249,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       let k0 = min(u32(floor(x)), 5u);
       let k1 = (k0 + 1u) % 6u;
       let u = x - f32(k0);
-      let cl = cld[12u * i + k0] * (1.0 - u) + cld[12u * i + k1] * u;
-      let ch = cld[12u * i + 6u + k0] * (1.0 - u) + cld[12u * i + 6u + k1] * u;
+      let cl = cld[k0 * n + i] * (1.0 - u) + cld[k1 * n + i] * u;
+      let ch = cld[(6u + k0) * n + i] * (1.0 - u) + cld[(6u + k1) * n + i] * u;
       alb = adding(adding(alb, cl, al), ch, ah);
       let L = min(U.k.x + U.k.y * (tsl - zo), U.h.w);
       lw = select(0.0, ch * (L - U.k.z), L > U.k.z);
@@ -492,7 +492,7 @@ const wg = n => Math.ceil(n / 64);
 
 export const EBM_GPU = {
   CYCLES: 4, CYCLES_COLD: 12,   // V-cycles a solve, warm and cold
-  PRE: 2, POST: 2, JACOBI: 0.8, COARSE_SWEEPS: 300,
+  PRE: 2, POST: 2, JACOBI: 0.8, COARSE_SWEEPS: 100,
 };
 
 export class GpuEnergyBalance {
@@ -628,11 +628,11 @@ export class GpuEnergyBalance {
     const n = this.n, q = this.device.queue;
     climate.packAlbedo(this.pa, this.pb);
     q.writeBuffer(this.PA, 0, this.pa); q.writeBuffer(this.PB, 0, this.pb);
-    // The clouds' six points of the year (src/engine/clouds.js), when they've changed.
+    // The clouds' six points of the year (src/engine/clouds.js), when they've changed (plane-major: lo[0..5], hi[0..5]).
     const cl = climate.clouds;
     if (cl && CLOUDS.ON && cl.version !== this.cldVer) {
-      const c = this.cld, lo = cl.lo, hi = cl.hi;
-      for (let i = 0; i < n; i++) for (let p = 0; p < NP; p++) { c[12 * i + p] = lo[p * n + i]; c[12 * i + 6 + p] = hi[p * n + i]; }
+      const c = this.cld;
+      c.set(cl.lo, 0); c.set(cl.hi, NP * n);
       q.writeBuffer(this.CLD, 0, c);
       this.cldVer = cl.version;
     }
@@ -654,17 +654,30 @@ export class GpuEnergyBalance {
     const m = climate.mseOn ? climate.mI : null;
     if (!m && !this.moistOn) return;
     const base = this.geoBase, w = this.geoW, lv = this.H.levels;
-    for (let k = 0; k <= this.ci; k++) {
-      const { g, off } = lv[k];
-      for (let i = 0; i < g.n; i++) {
-        const o = g.nbrOff[i], d = g.nbrOff[i + 1] - o;
-        for (let e = 0; e < d; e++) {
-          const j = 8 * (off + i) + e, J = g.nbr[o + e];
-          w[j] = m ? base[j] * (1 + latentShare(0.5 * (g.pos[3 * i + 2] + g.pos[3 * J + 2])) * 0.5 * (m[i] + m[J])) : base[j];
+    const count = 8 * (lv[this.ci].off + lv[this.ci].n);
+    const lkey = `${CLIMATE.MSE_TROP},${CLIMATE.MSE_LAT[0]},${CLIMATE.MSE_LAT[1]}`;
+    if (this.lshareKey !== lkey) {
+      const ls = this.lshare || (this.lshare = new Float32Array(count));
+      for (let k = 0; k <= this.ci; k++) {
+        const { g, off } = lv[k];
+        for (let i = 0; i < g.n; i++) {
+          const o = g.nbrOff[i], d = g.nbrOff[i + 1] - o, zi = g.pos[3 * i + 2];
+          for (let e = 0; e < d; e++) ls[8 * (off + i) + e] = 0.5 * latentShare(0.5 * (zi + g.pos[3 * g.nbr[o + e] + 2]));
         }
       }
+      this.lshareKey = lkey;
     }
-    this.device.queue.writeBuffer(this.geo, 0, w);
+    const ls = this.lshare;
+    if (m) {
+      for (let k = 0; k <= this.ci; k++) {
+        const { g, off } = lv[k];
+        for (let i = 0; i < g.n; i++) {
+          const o = g.nbrOff[i], d = g.nbrOff[i + 1] - o, mi = m[i], b0 = 8 * (off + i);
+          for (let e = 0; e < d; e++) { const j = b0 + e; w[j] = base[j] * (1 + ls[j] * (mi + m[g.nbr[o + e]])); }
+        }
+      }
+    } else w.set(base.subarray(0, count), 0);
+    this.device.queue.writeBuffer(this.geo, 0, w, 0, count);
     this.moistOn = !!m;
   }
 

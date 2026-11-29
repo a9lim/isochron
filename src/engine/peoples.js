@@ -300,7 +300,9 @@ export class Peoples {
     // the media, toward their weighted mean, then drift under that pull (an Ornstein–Uhlenbeck step:
     // σ²(1 − e^{−2r dt})/2r a dimension, σ² dt unpulled; added whole after the pull, a 500-year step's
     // walk had left neighbours a step's kick apart however strongly they were held).
-    const Xn = this.Xn, dx = pp.dx || 120, Dc = P.D_CONT, g0 = P.G_FLOOR, zl = pp.zl, xw = P.X_WAY, rng = this.rng, pol = P.R_STATE > 0 ? pp.pol : null;
+    const Xn = this.Xn, dx = pp.dx || 120, Dc = P.D_CONT, invDc2 = 1 / (Dc * Dc), g0 = P.G_FLOOR, g1 = 1 - g0, zl = pp.zl, xw = P.X_WAY, rng = this.rng, pol = P.R_STATE > 0 ? pp.pol : null;
+    const invDsim2 = 1 / (P.D_SIM * P.D_SIM), halfS = 0.5 * S, invDx = 1 / dx, invLWorld = 1 / P.L_WORLD;
+    const R_CONT = P.R_CONT, R_ATT = P.R_ATT, R_MEDIA = P.R_MEDIA, R_STATE = P.R_STATE, ID_SIG2 = P.ID_SIG2;
     // The drift's octaves: white noise on each coarse level's cells under the land, summed at each place (unit
     // variance a dimension), the place's ways alike: its language's areal change.
     const oct = this.octaves(), fw = oct ? P.ID_WHITE : 1, K = oct ? (this.K || (this.K = new Float64Array(2 * nL))) : null;
@@ -314,64 +316,123 @@ export class Peoples {
         K[2 * c] = f * u; K[2 * c + 1] = f * v;
       }
     }
+    // Pre-mark populated ways (> 0.05 * N[d]) per cell as a 5-bit mask so neighbor loops skip empty ways.
+    const bigW = this.bigW || (this.bigW = new Uint8Array(nL));
     for (let c = 0; c < nL; c++) {
-      if (!(N[c] > 0)) continue;
-      const o = c * WAYS, l = this.idL(zl[c]), kap = 1 - Math.exp(-(l / dx) * (l / dx)), gam = P.R_MEDIA * (1 - Math.exp(-(l / P.L_WORLD) * (l / P.L_WORLD)));
-      // The ring's share of contact, by its people and the land's ease (averaged over the land edges, a
-      // strait's added: averaged over all, a coast's many crossings had thinned its contact with the land).
-      // (Each edge's ease once, for every way below.)
+      const nc = N[c];
+      if (!(nc > 0)) { bigW[c] = 0; continue; }
+      const thr = 0.05 * nc, o = c * WAYS;
+      let mask = 0;
+      if (W[o] > thr) mask |= 1;
+      if (W[o + 1] > thr) mask |= 2;
+      if (W[o + 2] > thr) mask |= 4;
+      if (W[o + 3] > thr) mask |= 8;
+      if (W[o + 4] > thr) mask |= 16;
+      bigW[c] = mask;
+    }
+    const offE = E.off, nbE = E.nb, hopE = E.hop, kmE = E.km, slopeE = E.slope;
+    const polId = pol ? pol.id : null, polS = pol ? pol.s : null, polD = pol ? pol.d : null, polList = pol ? pol.list : null;
+    const mu0 = mu[0], mu1 = mu[1];
+    for (let c = 0; c < nL; c++) {
+      const nc = N[c];
+      if (!(nc > 0)) continue;
+      const o = c * WAYS, l = this.idL(zl[c]), ldx = l * invDx, lw = l * invLWorld;
+      const kap = 1 - Math.exp(-(ldx * ldx)), gam = R_MEDIA * (1 - Math.exp(-(lw * lw)));
       let ring = 0, deg = 0;
-      const e0 = E.off[c], fE = this.fE && this.fE.length >= E.off[c + 1] - e0 ? this.fE : (this.fE = new Float64Array(2 * (E.off[c + 1] - e0)));
-      for (let e = e0; e < E.off[c + 1]; e++) { const d = E.nb[e]; if (!E.hop[e]) deg++; const f = fE[e - e0] = E.hop[e] ? Math.exp(-E.km[e] / l) : E.slope[e]; if (N[d] > 0) ring += N[d] * f; }
-      ring /= Math.max(1, deg);
-      const kr = ring > 0 ? kap * ring / (ring + N[c]) : 0, ko = 1 - kr;
+      const e0 = offE[c], e1 = offE[c + 1];
+      const fE = this.fE && this.fE.length >= e1 - e0 ? this.fE : (this.fE = new Float64Array(2 * (e1 - e0)));
+      const invL = 1 / l;
+      for (let e = e0; e < e1; e++) {
+        const d = nbE[e], isHop = hopE[e];
+        if (!isHop) deg++;
+        const f = fE[e - e0] = isHop ? Math.exp(-kmE[e] * invL) : slopeE[e];
+        if (N[d] > 0) ring += N[d] * f;
+      }
+      const invDeg = deg > 1 ? 1 / deg : 1;
+      ring *= invDeg;
+      const kr = ring > 0 ? kap * ring / (ring + nc) : 0, ko = 1 - kr, krBase = ring > 0 ? kr * invDeg / ring : 0, invNc = 1 / nc;
+      const minW = 1e-12 * nc;
       for (let k = 0; k < WAYS; k++) {
         const a = o + k;
-        if (!(W[a] > 1e-12 * N[c])) continue;
+        if (!(W[a] > minW)) continue;
         const xa = X[2 * a], ya = X[2 * a + 1];
         let r = 0, tx = 0, ty = 0;
-        const meet = (b, w) => {
-          const ddx = wrap(X[2 * b] - xa, S), ddy = wrap(X[2 * b + 1] - ya, S), q = w * pull(ddx * ddx + ddy * ddy, Dc, g0);
+        for (let j = 0; j < WAYS; j++) {
+          if (j === k) continue;
+          const wj = W[o + j];
+          if (!(wj > 0)) continue;
+          const b = o + j;
+          let ddx = X[2 * b] - xa, ddy = X[2 * b + 1] - ya;
+          if (ddx > halfS) ddx -= S; else if (ddx < -halfS) ddx += S;
+          if (ddy > halfS) ddy -= S; else if (ddy < -halfS) ddy += S;
+          const ac = (k === CITY || j === CITY || (k + j === 2 && k !== 1)) ? 1 : xw;
+          const q = ko * wj * invNc * ac * (g0 + g1 / (1 + (ddx * ddx + ddy * ddy) * invDc2));
           r += q; tx += q * ddx; ty += q * ddy;
-        };
-        for (let j = 0; j < WAYS; j++) if (j !== k && W[o + j] > 0) meet(o + j, ko * W[o + j] / N[c] * across(k, j, xw));
-        if (kr > 0) for (let e = E.off[c]; e < E.off[c + 1]; e++) {
-          const d = E.nb[e];
-          if (!(N[d] > 0)) continue;
-          const ew = kr * fE[e - e0] / Math.max(1, deg) / ring;
-          if (!(ew > 0)) continue;
-          for (let j = 0; j < WAYS; j++) { const b = d * WAYS + j; if (W[b] > 0.05 * N[d]) meet(b, ew * W[b] * across(k, j, xw)); }
         }
-        // The states holding the place pull it toward their own identity (each state's point: its rulers',
-        // src/engine/polities.js; a9: softly), R_STATE × the share held × contact's falloff, the capital's
-        // people too, as the state's point is drawn toward them.
-        // The media's pull is the nation's where a state holds the place (a9: national broadcasting, its
-        // schools and press), each holder's by its share of those who deliver × how alike the people are to
-        // its rulers, and the world's mean for the rest: whatever the distance.
+        if (kr > 0) {
+          for (let e = e0; e < e1; e++) {
+            const d = nbE[e], mask = bigW[d];
+            if (!mask) continue;
+            const ew = krBase * fE[e - e0];
+            if (!(ew > 0)) continue;
+            const od = d * WAYS;
+            for (let j = 0; j < WAYS; j++) {
+              if (!(mask & (1 << j))) continue;
+              const b = od + j;
+              let ddx = X[2 * b] - xa, ddy = X[2 * b + 1] - ya;
+              if (ddx > halfS) ddx -= S; else if (ddx < -halfS) ddx += S;
+              if (ddy > halfS) ddy -= S; else if (ddy < -halfS) ddy += S;
+              const ac = (k === j || k === CITY || j === CITY || (k + j === 2 && k !== 1)) ? 1 : xw;
+              const q = ew * W[b] * ac * (g0 + g1 / (1 + (ddx * ddx + ddy * ddy) * invDc2));
+              r += q; tx += q * ddx; ty += q * ddy;
+            }
+          }
+        }
         let rs = 0, sx = 0, sy = 0, hm = 0, mx = 0, my = 0;
-        if (pol) for (let j = 0; j < KPOL; j++) {
-          const q = pol.id[KPOL * c + j];
-          if (q < 0) break;
-          const qx = pol.list[q].X;
-          const ddx = wrap(qx[0] - xa, S), ddy = wrap(qx[1] - ya, S), sh = pol.s[KPOL * c + j];
-          if (gam > 0 && pol.d[c] > 0) { const f = Math.min(1 - hm, sh / pol.d[c] / (1 + (ddx * ddx + ddy * ddy) / (P.D_SIM * P.D_SIM))); hm += f; mx += f * ddx; my += f * ddy; }
-          const w = P.R_STATE * sh * pull(ddx * ddx + ddy * ddy, Dc, g0);
-          rs += w; sx += w * ddx; sy += w * ddy;
+        if (pol) {
+          const pc = KPOL * c, dc = polD[c];
+          for (let j = 0; j < KPOL; j++) {
+            const qi = polId[pc + j];
+            if (qi < 0) break;
+            const qx = polList[qi].X;
+            let ddx = qx[0] - xa, ddy = qx[1] - ya;
+            if (ddx > halfS) ddx -= S; else if (ddx < -halfS) ddx += S;
+            if (ddy > halfS) ddy -= S; else if (ddy < -halfS) ddy += S;
+            const d2 = ddx * ddx + ddy * ddy, sh = polS[pc + j];
+            if (gam > 0 && dc > 0) {
+              const f0 = sh / dc / (1 + d2 * invDsim2), f = f0 < 1 - hm ? f0 : 1 - hm;
+              hm += f; mx += f * ddx; my += f * ddy;
+            }
+            const w = R_STATE * sh * (g0 + g1 / (1 + d2 * invDc2));
+            rs += w; sx += w * ddx; sy += w * ddy;
+          }
         }
-        mx += (1 - hm) * wrap(mu[0] - xa, S); my += (1 - hm) * wrap(mu[1] - ya, S);
+        let mdx = mu0 - xa, mdy = mu1 - ya;
+        if (mdx > halfS) mdx -= S; else if (mdx < -halfS) mdx += S;
+        if (mdy > halfS) mdy -= S; else if (mdy < -halfS) mdy += S;
+        mx += (1 - hm) * mdx; my += (1 - hm) * mdy;
         // Contact at R_CONT × its weight, the way's customs at R_ATT, the media at their rate, the states.
-        const ra = k === CITY ? 0 : P.R_ATT, rt = P.R_CONT * r + ra + gam + rs;
+        const ra = k === CITY ? 0 : R_ATT, rt = R_CONT * r + ra + gam + rs;
         let ox = 0, oy = 0;
         if (rt > 0) {
-          const kk = 1 - Math.exp(-rt * dt);
-          ox = kk * (P.R_CONT * tx + (ra > 0 ? ra * wrap(att[2 * k] - xa, S) : 0) + gam * mx + sx) / rt;
-          oy = kk * (P.R_CONT * ty + (ra > 0 ? ra * wrap(att[2 * k + 1] - ya, S) : 0) + gam * my + sy) / rt;
+          const kk = (1 - Math.exp(-rt * dt)) / rt;
+          let ax = 0, ay = 0;
+          if (ra > 0) {
+            ax = att[2 * k] - xa; ay = att[2 * k + 1] - ya;
+            if (ax > halfS) ax -= S; else if (ax < -halfS) ax += S;
+            if (ay > halfS) ay -= S; else if (ay < -halfS) ay += S;
+            ax *= ra; ay *= ra;
+          }
+          ox = kk * (R_CONT * tx + ax + gam * mx + sx);
+          oy = kk * (R_CONT * ty + ay + gam * my + sy);
         }
-        // Drift, an Ornstein–Uhlenbeck step's variance σ²(1 − e^{−2r dt})/2r: each way's own share under the
-        // whole pull; the octaves' field under the pulls toward points that don't drift with it (the customs,
-        // the media, the states), since those it meets drift with it.
-        const ou = q => { const z = 2 * q * dt; return z > 1e-6 ? (1 - Math.exp(-z)) / (2 * q) : dt; };
-        const sd = fw > 0 ? Math.sqrt(fw * P.ID_SIG2 * ou(rt)) : 0, sf = K ? Math.sqrt((1 - fw) * P.ID_SIG2 * ou(ra + gam + rs)) : 0;
+        const z1 = 2 * rt * dt, ou1 = z1 > 1e-6 ? (1 - Math.exp(-z1)) / (2 * rt) : dt;
+        const sd = fw > 0 ? Math.sqrt(fw * ID_SIG2 * ou1) : 0;
+        let sf = 0;
+        if (K) {
+          const r2 = ra + gam + rs, z2 = 2 * r2 * dt, ou2 = z2 > 1e-6 ? (1 - Math.exp(-z2)) / (2 * r2) : dt;
+          sf = Math.sqrt((1 - fw) * ID_SIG2 * ou2);
+        }
         Xn[2 * a] = xa + ox + (sd > 0 ? sd * rng.normal() : 0) + (K ? sf * K[2 * c] : 0);
         Xn[2 * a + 1] = ya + oy + (sd > 0 ? sd * rng.normal() : 0) + (K ? sf * K[2 * c + 1] : 0);
       }

@@ -191,18 +191,53 @@ export function stepPyramid(c, o, b, dns, m, r, T, tmp) {
   if (dt >= COHORTS.T_STABLE) { stableLookup(b, r, c, o); return 1; }
   let cs = 1;   // Σ c SHAPE, the shares summing to one and SHAPE one past the young
   for (let k = 0; k < YOUNG; k++) cs += c[o + k] * (SHAPE[k] - 1);
-  const mu0 = cs > 0 ? Math.max(0, dns) / cs : 0, adult = Math.exp(-mu0 * dt);
-  // Medicine's level: the two tables either side, lerped.
-  const x = Math.min(ML.n - 1.0001, Math.max(0, (m - ML.lo) / (1 - ML.lo) * (ML.n - 1))), l = Math.floor(x), f = x - l, e0 = l * K, e1 = e0 + K, E = T.e, BE = T.be;
+  const mu0 = cs > 0 && dns > 0 ? dns / cs : 0, adult = mu0 > 0 ? Math.exp(-mu0 * dt) : 1;
+  // Medicine's level: the two tables either side, lerped (at m >= 1, no lerp needed).
+  const E = T.e, BE = T.be, Ta = T.a;
   tmp.fill(0);
-  for (let k = 0; k < K; k++) {
-    const v = c[o + k];
-    if (!(v > 0)) continue;
-    tmp[Math.min(K - 1, k + shift)] += v * (k < YOUNG ? Math.exp(-mu0 * T.a[k]) : adult) * (E[e0 + k] + f * (E[e1 + k] - E[e0 + k]));
+  if (m >= 1) {
+    const e0 = (ML.n - 1) * K;
+    for (let k = 0; k < YOUNG; k++) {
+      const v = c[o + k];
+      if (v > 0) {
+        const dst = k + shift;
+        tmp[dst < K ? dst : K - 1] += v * (mu0 > 0 ? Math.exp(-mu0 * Ta[k]) : 1) * E[e0 + k];
+      }
+    }
+    for (let k = YOUNG; k < K; k++) {
+      const v = c[o + k];
+      if (v > 0) {
+        const dst = k + shift;
+        tmp[dst < K ? dst : K - 1] += v * adult * E[e0 + k];
+      }
+    }
+    if (b > 0) {
+      const bw = T.bw, ba = T.ba, nb = T.nb;
+      for (let k = 0; k < nb; k++) tmp[k] += b * bw[k] * (mu0 > 0 ? Math.exp(-mu0 * ba[k]) : 1) * BE[e0 + k];
+    }
+  } else {
+    const x = Math.min(ML.n - 1.0001, Math.max(0, (m - ML.lo) / (1 - ML.lo) * (ML.n - 1))), l = x | 0, f = x - l, e0 = l * K, e1 = e0 + K;
+    for (let k = 0; k < YOUNG; k++) {
+      const v = c[o + k];
+      if (v > 0) {
+        const dst = k + shift;
+        tmp[dst < K ? dst : K - 1] += v * (mu0 > 0 ? Math.exp(-mu0 * Ta[k]) : 1) * (E[e0 + k] + f * (E[e1 + k] - E[e0 + k]));
+      }
+    }
+    for (let k = YOUNG; k < K; k++) {
+      const v = c[o + k];
+      if (v > 0) {
+        const dst = k + shift;
+        tmp[dst < K ? dst : K - 1] += v * adult * (E[e0 + k] + f * (E[e1 + k] - E[e0 + k]));
+      }
+    }
+    if (b > 0) {
+      const bw = T.bw, ba = T.ba, nb = T.nb;
+      for (let k = 0; k < nb; k++) tmp[k] += b * bw[k] * (mu0 > 0 ? Math.exp(-mu0 * ba[k]) : 1) * (BE[e0 + k] + f * (BE[e1 + k] - BE[e0 + k]));
+    }
   }
-  if (b > 0) for (let k = 0; k < T.nb; k++) tmp[k] += b * T.bw[k] * Math.exp(-mu0 * T.ba[k]) * (BE[e0 + k] + f * (BE[e1 + k] - BE[e0 + k]));
   let sum = 0;
-  for (let k = 0; k < K; k++) { c[o + k] = tmp[k]; sum += tmp[k]; }
+  for (let k = 0; k < K; k++) { const v = tmp[k]; c[o + k] = v; sum += v; }
   return sum > 0 ? sum : 1;
 }
 
@@ -215,11 +250,21 @@ export function settle(c, o, sum, N, dN, out) {
   const inv = sum > 0 && Number.isFinite(sum) ? 1 / sum : 1, w0 = COHORTS.WORK[0], w1 = COHORTS.WORK[1];
   let sen = 0, work = 0, tot = 0;
   // By mass: the stayers' cohorts and the migrants' (out where dN < 0), renormalized; none left, the migrants'.
-  const Ns = N > 0 ? N : 0, mv = Math.abs(dN) > 1e-12 ? dN : 0;
-  for (let k = 0; k < K; k++) { const v = Math.max(0, Ns * c[o + k] * inv + mv * MIG[k]); c[o + k] = v; tot += v; }
-  if (tot > 0 && Number.isFinite(tot)) { const r = 1 / tot; for (let k = 0; k < K; k++) c[o + k] *= r; }
-  else for (let k = 0; k < K; k++) c[o + k] = MIG[k];
-  for (let k = 0; k < K; k++) { const v = c[o + k]; sen += v * SEN[k]; if (k >= w0 && k < w1) work += v; }
-  out.sen = sen; out.work = work;
+  const Ns = N > 0 ? N * inv : 0, mv = dN > 1e-12 || dN < -1e-12 ? dN : 0;
+  for (let k = 0; k < K; k++) {
+    let v = Ns * c[o + k] + mv * MIG[k];
+    if (v < 0) v = 0;
+    c[o + k] = v; tot += v; sen += v * SEN[k];
+    if (k >= w0 && k < w1) work += v;
+  }
+  if (tot > 0 && Number.isFinite(tot)) {
+    const r = 1 / tot;
+    for (let k = 0; k < K; k++) c[o + k] *= r;
+    out.sen = sen * r; out.work = work * r;
+  } else {
+    sen = 0; work = 0;
+    for (let k = 0; k < K; k++) { const v = MIG[k]; c[o + k] = v; sen += v * SEN[k]; if (k >= w0 && k < w1) work += v; }
+    out.sen = sen; out.work = work;
+  }
   return out;
 }
