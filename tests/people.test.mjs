@@ -169,6 +169,21 @@ test('fixed capital settles at the Solow balance, K/Y = s/δ', () => {
   assert.ok(E.avail > 0.999, `energy meets demand (${E.avail})`);
 });
 
+test("energy by market: plants where they're needed on fuel at no cost make the one market's output; a market short of plants makes less and prices its energy dearer", () => {
+  // The KLE CES is homogeneous of degree one, so markets holding the bundle and the plants alike (χ = pf) at φ 1
+  // reproduce the world's step exactly, energy short or not. Move the plants away from one market and the world
+  // makes less, that market's energy dearer at the margin and the other's cheaper.
+  const P = { ...PEOPLE, FOSSIL: 1e9 }, x = { Lh: 1e6, z: 8 }, base = newEconomy(P);
+  base.on = true; base.Kf = 1e5; base.Ke[0] = 4e4;   // energy short: output at a part of its factors'
+  const two = pf => ({ n: 2, chi: Float64Array.of(0.3, 0.7), pf: Float64Array.from(pf), phi: Float64Array.of(1, 1), dc: Float64Array.of(0.5, 0.5), rb: Float64Array.of(0.5, 0.5), food: Float64Array.of(0.5, 0.5), gam: Float64Array.of(1, 1) });
+  const one = structuredClone(base), alike = structuredClone(base), apart = structuredClone(base), M = two([0.3, 0.7]), N = two([0.1, 0.9]);
+  industrialStep(one, x, 1, P); industrialStep(alike, { ...x, M }, 1, P); industrialStep(apart, { ...x, M: N }, 1, P);
+  assert.ok(one.avail < 0.99, `energy binds (${one.avail})`);
+  assert.ok(Math.abs(alike.Y / one.Y - 1) < 1e-9 && Math.abs(M.out.Y[0] / alike.Y - 0.3) < 1e-9, `markets alike ${alike.Y} against one ${one.Y}`);
+  assert.ok(apart.Y < one.Y * (1 - 1e-3), `plants apart from their needs lose output: ${apart.Y} against ${one.Y}`);
+  assert.ok(N.out.lam[0] > M.out.lam[0] && N.out.lam[1] < M.out.lam[1], `the short market's energy dearer (${N.out.lam[0]} against ${M.out.lam[0]}), the other's cheaper`);
+});
+
 test('fossil carbon is kept: burned is what the stock lost', () => {
   const P = { ...PEOPLE, FOSSIL: 50 }, E = newEconomy(P);
   E.on = true; E.Kf = 1e8; E.Ke[0] = 1e9;

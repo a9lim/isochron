@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Polities, asabiya, balance, KP } from '../src/engine/polities.js';
 import { Peoples, wrap } from '../src/engine/peoples.js';
-import { PEOPLE, People } from '../src/engine/people.js';
+import { PEOPLE, People, industrialStep, newEconomy } from '../src/engine/people.js';
 
 
 /** A stand-in People: n farming places on a line, N people each, cost c0 a step along it, reach L. */
@@ -183,7 +183,7 @@ test('within one pool, capital goes where it earns: income a worker e^{θΔz/(1�
   // output to its capital, the first.
   const P = { ...PEOPLE }, dz = 0.4, nL = 2;
   const pp = { P, nL, Ntot: Float64Array.of(1e6, 1e6), ind: Float32Array.of(1, 1), zc: Float64Array.of(7 + dz, 7), lfp: Float64Array.of(0.5, 0.5),
-    wi: { F: Float64Array.of(25, 25), L: new Float64Array(nL), P: new Float64Array(nL), D: new Float64Array(nL), B: new Float64Array(nL) },
+    wi: { F: Float64Array.of(25, 25), L: new Float64Array(nL), P: new Float64Array(nL), U: new Float64Array(nL), D: new Float64Array(nL), B: new Float64Array(nL) },
     goods: new Float64Array(nL), Out: new Float64Array(nL), fos: new Float64Array(nL), wk: { T: new Float64Array(nL), C: new Float64Array(nL), P: new Float64Array(nL), G: new Float64Array(nL), R: new Float64Array(nL) }, railRoom: () => 0, workRoom: () => 0, syncCapital: People.prototype.syncCapital,
     pol: { id: new Int32Array(KP * nL).fill(-1), s: new Float64Array(KP * nL), list: [] } };
   const E = { Y: 100, sA: 0, Ef: 0, lamE: 0, burned: 0, Kf: 50, Kc: 0, Kq: 0, Kr: 0, Ke: [0, 0, 0, 0] }, Lh = 1e6, K0 = () => ({ F: E.Kf, D: 0, B: 0, P: 0 });
@@ -196,13 +196,37 @@ test('within one pool, capital goes where it earns: income a worker e^{θΔz/(1�
   assert.ok(Math.abs(pp.goods[1] - (1 - P.N_TAX) * y1) < 1e-9 * y1 && Math.abs(pp.goods[0] - y0 - P.N_TAX * y1) < 1e-9 * y1);
 });
 
+test("the world's output is its places': each earns what its own capital and work make, so capital standing apart is output lost", () => {
+  // Three places unlike in knowledge, organization, capital and work (the third has work and no capital). Through
+  // the world's step on the places' TFP (People.placeShares), each place's income is its own fc A(z) K^α L^{1−α}
+  // at the energy all get alike, and the world's output their sum.
+  const P = { ...PEOPLE, FOSSIL: 1e9 }, nL = 3, a = P.ALPHA, z = [7.6, 7.2, 7.4], fc = [0.9, 0.7, 1], N = [1e6, 3e6, 2e6], F = [60, 20, 0];
+  const pp = { P, nL, Ntot: Float64Array.from(N), ind: Float32Array.of(1, 1, 1), zc: Float64Array.from(z), lfp: Float64Array.of(0.5, 0.5, 0.5),
+    classes: { fC: Float64Array.from({ length: 5 * nL }, (_, i) => (i % 5 === 4 ? fc[(i - 4) / 5] : 1)) },
+    wi: { F: Float64Array.from(F), L: new Float64Array(nL), P: new Float64Array(nL), U: new Float64Array(nL), D: new Float64Array(nL), B: new Float64Array(nL) },
+    goods: new Float64Array(nL), Out: new Float64Array(nL), fos: new Float64Array(nL), wk: { T: new Float64Array(nL), C: new Float64Array(nL), P: new Float64Array(nL), G: new Float64Array(nL), R: new Float64Array(nL) }, railRoom: () => 0, workRoom: () => 0, syncCapital: People.prototype.syncCapital,
+    pol: { id: new Int32Array(KP * nL).fill(-1), s: new Float64Array(KP * nL), list: [] } };
+  const E = newEconomy(P), Lh = 0.5 * (N[0] + N[1] + N[2]), zb = (N[0] * z[0] + N[1] * z[1] + N[2] * z[2]) / (N[0] + N[1] + N[2]);
+  E.on = true; E.Kf = 80; E.Ke[0] = 1e9;
+  const sh = People.prototype.placeShares.call(pp, E, Lh), K0 = { F: E.Kf, D: 0, B: 0, P: 0 };
+  industrialStep(E, { Lh, z: zb, A: P.A_I0 * Math.exp(P.THETA_I * (sh.zmax - P.Z_IND)) * sh.so }, 1, P);
+  People.prototype.regional.call(pp, E, Lh, 1, K0, 1, sh);
+  let sum = 0;
+  for (let c = 0; c < nL; c++) {
+    const own = fc[c] * P.A_I0 * Math.exp(P.THETA_I * (z[c] - P.Z_IND)) * F[c] ** a * (0.5 * N[c]) ** (1 - a) * E.avail;
+    assert.ok(Math.abs(pp.goods[c] - own) < 1e-9 * E.Y, `place ${c}: ${pp.goods[c]} against its own ${own}`);
+    sum += own;
+  }
+  assert.ok(Math.abs(E.Y - sum) < 1e-9 * E.Y && pp.goods[2] === 0, `the world's ${E.Y} against its places' ${sum}`);
+});
+
 test("industry's works stay where they're built: the places' stocks are the world's, railways among them, and what war breaks the world loses", () => {
   // The world built 10 sy of fixed capital past its wear over the step: the places' factories and railways
   // (railways first, at most F_RAIL of it, toward their room) take exactly that, and a factory broken is
   // the world's capital less.
   const P = { ...PEOPLE }, nL = 2, dt = 10;
   const pp = { P, nL, Ntot: Float64Array.of(1e6, 1e6), ind: Float32Array.of(1, 1), zc: Float64Array.of(7.2, 7), lfp: Float64Array.of(0.5, 0.5), t: 0,
-    wi: { F: Float64Array.of(25, 25), L: new Float64Array(nL), P: new Float64Array(nL), D: new Float64Array(nL), B: new Float64Array(nL) },
+    wi: { F: Float64Array.of(25, 25), L: new Float64Array(nL), P: new Float64Array(nL), U: new Float64Array(nL), D: new Float64Array(nL), B: new Float64Array(nL) },
     goods: new Float64Array(nL), Out: new Float64Array(nL), fos: new Float64Array(nL), wk: { T: new Float64Array(nL), C: new Float64Array(nL), P: new Float64Array(nL), G: new Float64Array(nL), R: new Float64Array(nL) },
     railRoom: () => 40, workRoom: () => 0, syncCapital: People.prototype.syncCapital,
     pol: { id: new Int32Array(KP * nL).fill(-1), s: new Float64Array(KP * nL), list: [] } };
