@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildGrid } from '../src/grid/icosphere.js';
 import { NZ } from '../src/engine/climate.js';
-import { People, PEOPLE, taskLabor, industrialStep, newEconomy, demography, fertility, wetBulb } from '../src/engine/people.js';
+import { People, PEOPLE, taskLabor, labour, labourG, industrialStep, newEconomy, demography, fertility, wetBulb } from '../src/engine/people.js';
 
 const R = 6371;
 /** Every cell land, warm, wet, savanna-like and alike (zones all Aw). */
@@ -182,6 +182,31 @@ test("energy by market: plants where they're needed on fuel at no cost make the 
   assert.ok(Math.abs(alike.Y / one.Y - 1) < 1e-9 && Math.abs(M.out.Y[0] / alike.Y - 0.3) < 1e-9, `markets alike ${alike.Y} against one ${one.Y}`);
   assert.ok(apart.Y < one.Y * (1 - 1e-3), `plants apart from their needs lose output: ${apart.Y} against ${one.Y}`);
   assert.ok(N.out.lam[0] > M.out.lam[0] && N.out.lam[1] < M.out.lam[1], `the short market's energy dearer (${N.out.lam[0]} against ${M.out.lam[0]}), the other's cheaper`);
+  // Footloose power alone (fusion, here), short, among markets unlike as can be (one holds every datacenter)
+  // goes to the wants in the world's order, so it too is the one market's step.
+  const f = newEconomy(P);
+  f.on = true; f.Kf = 1e5; f.Kc = 5e7; f.Kq = 5e7; f.Ke[2] = 8e9;   // fusion ~1 GW against ~1.6 GW wanted
+  const fone = structuredClone(f), fM = structuredClone(f), U = { ...two([0, 0]), dc: Float64Array.of(1, 0) };
+  industrialStep(fone, x, 1, P); industrialStep(fM, { ...x, M: U }, 1, P);
+  assert.ok(fone.avail < 0.99 && fone.Eu > 0 && Math.abs(fM.Y / fone.Y - 1) < 1e-9, `footloose: ${fM.Y} against ${fone.Y} (avail ${fone.avail})`);
+});
+
+test("AI by polity: the world's compute split between two polities trains models log₁₀ 2 orders weaker, unless the models pass between them", () => {
+  // labourG with one group is labour; two groups holding half the compute each run half the largest training run,
+  // so capability falls by log₁₀ 2 orders and production's labour with it; holding the one-group frontier's models
+  // (xH), each is as capable as the whole and the labour is the whole's again.
+  const P = { ...PEOPLE }, z = P.Z_AI + 0.3, Kc = 3e8, Kq = 1e8, Lh = 1e9;
+  const one = { n: 1, dc: Float64Array.of(1), rb: Float64Array.of(0), za: Float64Array.of(z), xH: Float64Array.of(-Infinity) };
+  const two = { n: 2, dc: Float64Array.of(0.5, 0.5), rb: Float64Array.of(0, 0), za: Float64Array.of(z, z), xH: Float64Array.of(-Infinity, -Infinity) };
+  const w = labour(Lh, Kc, 0, z, 1, P, Kq, Infinity, z), g1 = labourG(Lh, Kc, 0, z, 1, P, Kq, Infinity, z, one), g2 = labourG(Lh, Kc, 0, z, 1, P, Kq, Infinity, z, two);
+  assert.ok(Math.abs(g1.L / w.L - 1) < 1e-12 && Math.abs(g1.x - w.x) < 1e-12, 'one group is the world');
+  assert.ok(Math.abs(w.x - g2.x - Math.log10(2)) < 1e-9 && g2.bc < w.bc && g2.L < w.L, `split: x ${g2.x} against ${w.x}, labour ${g2.L} against ${w.L}`);
+  two.xH.fill(w.x);
+  const g3 = labourG(Lh, Kc, 0, z, 1, P, Kq, Infinity, z, two);
+  assert.ok(Math.abs(g3.L / w.L - 1) < 1e-12, `with the models passed: ${g3.L} against ${w.L}`);
+  // Robots no group holds yet (the first built) go with the compute, as the world's would.
+  const Kr = 1e3 * P.C_R0, wr = labour(Lh, Kc, Kr, z, 1, P, Kq, Infinity, z, w.x), gr = labourG(Lh, Kc, Kr, z, 1, P, Kq, Infinity, z, two);
+  assert.ok(wr.Ap > 0 && Math.abs(gr.Ap / wr.Ap - 1) < 1e-9, `the first robots work: ${gr.Ap} against ${wr.Ap}`);
 });
 
 test('fossil carbon is kept: burned is what the stock lost', () => {

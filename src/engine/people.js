@@ -144,9 +144,9 @@
 //             Skinner's barrier; from memory), or asteroids'. Energy by market (batch 4.5, the routes'
 //             markets, `markets`): its fossil plants run on fuel the steam layer brings, losing by the
 //             freight (`fuel`: an iceberg cost from the cheapest source), and on its neighbours'
-//             mine-mouth power by the grid; solar, fusion and space solar are one footloose pool reaching
-//             a market by its grid. Each market's energy price is its marginal product (no market to
-//             clear). Each place takes its market's output by its own o (`regional`, batch 2b), less
+//             mine-mouth power by the grid; surface solar reaches a market by its grid, space solar
+//             (beamed) and fusion (built at the loads) every market. Each market's energy price is its
+//             marginal product (no market to clear). Each place takes its market's output by its own o (`regional`, batch 2b), less
 //             its fuel's rent R_FOS to the sources it draws on, its ore's freight and R_ORE rent to its
 //             mines; N_TAX of each place's output to its states' capitals; each state's saving invested
 //             across its own places where it earns; capital's claim all but labour's share of the
@@ -171,7 +171,15 @@
 //             Research is cognitive, and runs on its own compute: R&D's share of output (S_RD),
 //             spent on compute as far as AI can do research, and research's share Q_R of AI's
 //             compute (labs train and research beside deploying); ideas have no market return, so
-//             production's compute alone would leave research to people.
+//             production's compute alone would leave research to people. By polity (batch 4.5,
+//             `aiGroups`, `labourG`; speculation): each polity runs the best model it can get on the
+//             chips it holds, the better of its own training run (its compute at its researchers'
+//             learning) and the models held where its labs stand (per cell, so conquest carries them),
+//             which leak toward the leader's by likeness less the leader's closure (by default from the
+//             rival's threat, its unlikeness and the leader's margin in years), and chips are withheld
+//             from rivals alike; AI's work is traded as a service, so the tasks are the world's, done at
+//             the automatable shares the groups' AI work weighs, and its earnings go to the places where
+//             its machines stand.
 //   heat      surface and space solar are heat-neutral on Earth to first order; fossil carbon and
 //             fusion add heat, together within Earth's heat budget: people's HEAT_MAX W/m², then the
 //             ending's as AI comes to run things. Sulfate from coal cools, scrubbed as knowledge grows.
@@ -212,7 +220,7 @@ import { buildGrid } from '../grid/icosphere.js';
 import { makeTransfer, prolong } from '../grid/transfer.js';
 import { Year, YEAR } from './year.js';
 import { Routes, sized } from './routes.js';
-import { Peoples } from './peoples.js';
+import { Peoples, wrap } from './peoples.js';
 import { Polities, KP as KPOL } from './polities.js';
 import { Classes } from './classes.js';
 import { Pathogens } from './pathogens.js';
@@ -506,8 +514,8 @@ export const PEOPLE = {
   // The grid (batch 4.5; synthesis): works, as railways are, once electrification comes (σ((z − Z_ELEC)/W_ELEC):
   // the 1880s' first grids, from memory), W_GRID sy a W of the power a place draws (networks about half a power
   // system's capital, ~$1 a W, from memory), at most F_GRID of a state's fixed investment past its railways, its
-  // gap closed over T_GRID. A market's built share γ is how far the pool's power reaches it (surface solar,
-  // fusion, space solar: footloose), and its neighbours' within D_GRID km send their mine-mouth power at
+  // gap closed over T_GRID. A market's built share γ is how far surface solar's power reaches it (fusion,
+  // built at the loads, and space solar, beamed, reach every market), and its neighbours' within D_GRID km send their mine-mouth power at
   // γ γ' e^{−d/L_GRID} (a line's losses ~5% a thousand km, from memory).
   Z_ELEC: 8.1, W_ELEC: 0.25, W_GRID: 1e-3, F_GRID: 0.2, T_GRID: 20, L_GRID: 1e4, D_GRID: 700,
   // Ores by freight (batch 4.5; synthesis): S_ORE of what building costs is ore at the mine (iron, copper, the
@@ -515,6 +523,15 @@ export const PEOPLE = {
   // map, the land's 1) yields O/(O + O_HALF); a market's building pays the freight, S_ORE (1/ψ − 1) of it, lost
   // on the way, and R_ORE of the ore's worth to the mines' holders (a rent beside fossil carbon's).
   S_ORE: 0.05, O_HALF: 1, R_ORE: 0.3,
+  // AI by polity (batch 4.5; speculation; a9: models are controlled as chips are): a polity runs the best model it
+  // can get on the chips it holds. The K_AI polities holding the most compute are each a group, the rest one, the
+  // stateless one (`aiGroups`). A group's capability is the better of its own training run (its compute at its
+  // researchers' learning) and the models held where its labs stand (`xF`, per cell, so conquest and secession
+  // carry them); its models move toward the leader's at R_LEAK a year × how alike its rulers are to the leader's
+  // (open models ~a year behind the frontier, from memory) × (1 − closure). By default the leader closes toward a
+  // rival by CL_MAX × its threat (balancing's φ of what it can field against the leader's) × its unlikeness ×
+  // (1 − e^{−margin/T_CL}), the margin its lead in years (a leader with something to keep).
+  K_AI: 12, R_LEAK: 1, CL_MAX: 0.9, T_CL: 1,
   DELTA_F: 0.04, DELTA_C: 0.25, DELTA_E: 0.04,      // wear: fixed capital (structures and equipment together, ~3–6%, from memory), compute, energy capital (/yr)
   E_SUB: 200, Z_EFF: 5.5, E_MIN_Y: 2,               // W per sy/yr of output at Z_IND (~100 at the takeoff, as Earth's ~19 TW over ~8 B × ~22 sy now), falling toward E_MIN_Y e-fold per Z_EFF
   SIGMA_E: 0.3, W_E: 0.07,                          // energy against the capital–labour bundle: elasticity (standard estimates ~0.1–0.6) and energy's cost share (~6–8% of world output); both from memory
@@ -961,9 +978,9 @@ export function energyShare(z, P) { return P.W_E + (P.W_E0 - P.W_E) * Math.exp(-
  * logistic in log₁₀ effective compute, 20% at X20 and ~98% FLOP_GAP orders on, and physical
  * tasks' the same GAP_P orders further (Moravec's paradox).
  */
-export function capability(Kc, z, P) {
+export function capability(Kc, z, P, xH = -Infinity) {
   const s = P.FLOP_GAP / (Math.log(49) + Math.log(4)), mid = Math.log(4) * s;
-  const x0 = Math.log10(Math.max(Kc, 1e-30)) + P.THETA_C * (z - P.Z_AI) / Math.LN10 - P.X20, x = P.X_CAP != null ? Math.min(x0, P.X_CAP) : x0;   // a pause holds the frontier (X_CAP)
+  const x1 = Math.max(Math.log10(Math.max(Kc, 1e-30)) + P.THETA_C * (z - P.Z_AI) / Math.LN10 - P.X20, xH), x = P.X_CAP != null ? Math.min(x1, P.X_CAP) : x1;   // the better of its own run and the models it holds (xH, batch 4.5); a pause holds the frontier (X_CAP)
   return { x, bc: P.B_MAX * sig((x - mid) / s), bp: P.B_MAX * sig((x - P.GAP_P - mid) / s) };
 }
 
@@ -984,15 +1001,44 @@ function groupCES(Gc, Gp, phi, sigma) {
  * (soft-min with the robots), the remainder cognitive; each task group by `taskLabor` (people
  * split by the groups' shares), the groups by `groupCES`.
  */
-export function labour(Lh, Kc, Kr, z, run, P, Kq = 0, bmax = Infinity, za = z) {
+export function labour(Lh, Kc, Kr, z, run, P, Kq = 0, bmax = Infinity, za = z, xH = -Infinity) {
   const uc = typeof run === 'number' ? run : run.c, ur = typeof run === 'number' ? run : run.r, uq = typeof run === 'number' ? run : run.q;
   const chiRaw = P.X_AI * ex(P.THETA_AI * (za - P.Z_AI)), chi = chiRaw / (1 + chiRaw / P.X_MAX);
-  const { bc, bp, x } = capability(Kc + Kq, za, P);
+  const { bc, bp, x } = capability(Kc + Kq, za, P, xH);
   const Ar = Kq * chi * uq, Aprod = Kc * chi * uc, A = Ar + Aprod;
   const cost = P.C_R0 * Math.exp(-Math.min(Math.max(0, z - P.Z_AI) / P.Z_RC, 300)), bodies = Math.min(Kr / cost, bmax);
   const Ap = softMin(P.PHI * Aprod, ur * bodies, 4), Ac = Aprod - Ap;
   const Gc = taskLabor((1 - P.PHI) * Lh, Ac, bc, P.SIGMA).L, Gp = taskLabor(P.PHI * Lh, Ap, bp, P.SIGMA).L;
   return { L: groupCES(Gc, Gp, P.PHI, P.SIGMA_G), A, Ar, Ap, Ac, Aprod, bc, bp, x, chi, bodies, Gc, Gp };
+}
+
+/**
+ * Production's labour with AI by polity (batch 4.5; `labour` without groups): each group g (People.aiGroups)
+ * holds dc_g of the compute (production's and research's alike) and rb_g of the robots, at its own AI
+ * knowledge za_g (its labour a unit of compute) and the better of its own training run and the models it
+ * holds (xH_g: its capability); its robots are driven by its own AI. AI's work is a light good, traded as a
+ * service, so the tasks are the world's: the groups' cognitive and physical AI work summed, at the
+ * automatable shares their AI work weighs (the laggards' AI doing fewer of the tasks). With one group it is
+ * `labour`. Robots with no place yet go with the compute (else the first could earn nowhere). With `out`, each
+ * group's work and capability into it.
+ */
+export function labourG(Lh, Kc, Kr, z, run, P, Kq, bmax, za, G, out = null) {
+  if (!G) return labour(Lh, Kc, Kr, z, run, P, Kq, bmax, za);
+  const uc = typeof run === 'number' ? run : run.c, ur = typeof run === 'number' ? run : run.r, uq = typeof run === 'number' ? run : run.q;
+  const cost = P.C_R0 * Math.exp(-Math.min(Math.max(0, z - P.Z_AI) / P.Z_RC, 300));
+  let Ar = 0, Aprod = 0, Ap = 0, bodies = 0, wc = 0, wp = 0, sw = 0, cb = 0, cp = 0, cx = 0, x = -Infinity, ds = 0, rs = 0;
+  for (let g = 0; g < G.n; g++) rs += G.rb[g];
+  for (let g = 0; g < G.n; g++) {
+    const d = G.dc[g], r = rs > 0 ? G.rb[g] : d, chiRaw = P.X_AI * ex(P.THETA_AI * (G.za[g] - P.Z_AI)), chi = chiRaw / (1 + chiRaw / P.X_MAX);
+    const cap = capability((Kc + Kq) * d, G.za[g], P, G.xH[g]);
+    const ar = Kq * d * chi * uq, apr = Kc * d * chi * uc, bo = r > 0 ? Math.min(Kr * r / cost, bmax * r) : 0, ap = softMin(P.PHI * apr, ur * bo, 4);
+    Ar += ar; Aprod += apr; Ap += ap; bodies += bo; x = Math.max(x, cap.x);
+    wc += (apr - ap) * cap.bc; wp += ap * cap.bp; sw += apr - ap; cb += d * cap.bc; cp += d * cap.bp; cx += d * chi; ds += d;
+    if (out) { out.Ac[g] = apr - ap; out.Ap[g] = ap; out.x[g] = cap.x; out.bc[g] = cap.bc; }
+  }
+  const bc = sw > 0 ? wc / sw : ds > 0 ? cb / ds : 0, bp = Ap > 0 ? wp / Ap : ds > 0 ? cp / ds : 0, Ac = Aprod - Ap, A = Ar + Aprod;
+  const Gc = taskLabor((1 - P.PHI) * Lh, Ac, bc, P.SIGMA).L, Gp = taskLabor(P.PHI * Lh, Ap, bp, P.SIGMA).L;
+  return { L: groupCES(Gc, Gp, P.PHI, P.SIGMA_G), A, Ar, Ap, Ac, Aprod, bc, bp, x, chi: ds > 0 ? cx / ds : 0, bodies, Gc, Gp };
 }
 
 /**
@@ -1096,13 +1142,13 @@ const ONE = { n: 1, chi: Float64Array.of(1), pf: Float64Array.of(1), phi: Float6
  * Energy by market (batch 4.5, `M`; one market without it): each market m holds χ_m of the output's
  * capital–labour bundle, pf_m of the fossil plants (yielding φ_m on the fuel the steam layer brings,
  * People.fuel), dc_m of the datacenters, rb_m of the robots and food_m of Earth's food and cooling power.
- * Its fossil plants serve it alone; surface solar, fusion and space solar are one pool, footloose, that
- * reaches a market by its grid's share gam_m (off-world's loads served first). Each market's output is its
+ * Its fossil plants serve it alone; surface solar reaches it by its grid's share gam_m, space solar (beamed)
+ * and fusion (built at the loads) every market, off-world's loads first. Each market's output is its
  * own bundle at the energy it gets, X_m g(q_m), and its energy's price its marginal product λ_m (no
  * market to clear: People.regional builds where it pays). Into M.out per market: Y, q, lam, sKL, Ef,
  * need, gap. One market reproduces the world's KLE CES exactly (homogeneous of degree one).
  */
-export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff = 0, Ecdr = 0, ending = null, sA = 0, capR: capR0 = null, capS: capS0 = null, keepF: keep = 1, heatB: heat0 = null, M = null }, dt, P) {
+export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff = 0, Ecdr = 0, ending = null, sA = 0, capR: capR0 = null, capS: capS0 = null, keepF: keep = 1, heatB: heat0 = null, M = null, G = null }, dt, P) {
   const mk = M || ONE, nm = mk.n, chi = mk.chi, pf = mk.pf, phi = mk.phi, dc = mk.dc, rb = mk.rb, fd = mk.food, gam = mk.gam, wE = energyShare(z, P);
   if (!mk.out || mk.out.Y.length !== nm) mk.out = Object.fromEntries(['Y', 'q', 'lam', 'sKL', 'Ef', 'need', 'gap', 's2', 'take'].map(k => [k, new Float64Array(nm)]));
   const mo = mk.out;
@@ -1111,7 +1157,9 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff
   const A = Aw ?? P.A_I0 * ex(P.THETA_I * (z - P.Z_IND)), sv = saveRate(P, sA);   // `A`: the places' (People.placeShares), else one place at z
   // The robots this step can field: the paid-for bodies, as far as the fleet's ramp has grown.
   const bmax = Math.max(P.B_SEED, E.Bc || 0) * Math.exp(dt / P.T_ROB), bodyCost = P.C_R0 * Math.exp(-Math.min(Math.max(0, z - P.Z_AI) / P.Z_RC, 300));
-  const T0 = labour(Lh, E.Kc, E.Kr, z, 1, P, E.Kq, bmax, za);
+  // AI by polity (batch 4.5, `G`: People.aiGroups; the world as one without it).
+  const lab = (Kc, Kr, run, bm, out = null) => labourG(Lh, Kc, Kr, z, run, P, E.Kq, bm, za, G, out);
+  const T0 = lab(E.Kc, E.Kr, 1, bmax);
   // Energy: compute's power, materials' for building, output's (its intensity falling with z).
   const eY = P.E_MIN_Y + (P.E_SUB - P.E_MIN_Y) * Math.exp(-(z - P.Z_IND) / P.Z_EFF);
   // Ores' grades fall smoothly past the crust's rich ones (Skinner's barrier as a gap in the grades' distribution).
@@ -1144,14 +1192,18 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff
   for (let m = 0; m < nm; m++) { phiF += pf[m] * phi[m]; dcs += dc[m]; }
   if (!(E.Ke[0] > 0)) phiF = 1;
   const phiN = mk.phiG ?? phiF;
+  // The markets with anything to make or run (the rest none: their output and power stay nothing).
+  const act = mk.act && mk.act.length >= nm ? mk.act : (mk.act = new Int32Array(nm));
+  let na = 0;
+  for (let m = 0; m < nm; m++) { if (chi[m] > 0 || rb[m] > 0) act[na++] = m; else { mo.Y[m] = 0; mo.q[m] = 0; } }
   const h0 = E.Ke[0] * rf * keepF * phiF + E.Ke[2] * ru, hk = h0 > 0 ? softMin(h0, capU, P.P_HEAT) / h0 : 1;
-  const cfw = E.Ke[0] * rf * keepF * hk, cf = cfw * phiF, cu = E.Ke[2] * ru * hk, pool = cr + cs + cu;
+  const cfw = E.Ke[0] * rf * keepF * hk, cf = cfw * phiF, cu = E.Ke[2] * ru * hk, foot = cs + cu;   // fusion and space solar footloose
   const Kf3 = A * Math.pow(Math.max(E.Kf, 0), P.ALPHA), Yfull = Kf3 * Math.pow(T0.L, 1 - P.ALPHA);
   // Returns at the margin: a renewable's falls as the sites fill, the heat budget's as it's spent.
   const mR = Math.pow(1 + Math.pow(E.Ke[1] * rr / capR, P.P_SITES), -1 - 1 / P.P_SITES), mH = h0 > 0 ? Math.pow(1 + Math.pow(h0 / capU, P.P_HEAT), -1 - 1 / P.P_HEAT) : 1;
   const mS = Math.pow(1 + Math.pow(E.Ke[3] * rs / capS, P.P_SITES), -1 - 1 / P.P_SITES);
-  const gR = mk.gR0 ?? 1;   // how far the pool reaches (the grids' share, by need, the last step)
-  const rets = [rf * keepF * mH * phiN, rr * mR * gR, ru * mH * gR, rs * mS * gR], wts = rets.map(r => r ** 4), ws = wts.reduce((a, b) => a + b, 0);
+  const gR = mk.gR0 ?? 1;   // how far surface solar reaches (the grids' share, by need, the last step)
+  const rets = [rf * keepF * mH * phiN, rr * mR * gR, ru * mH, rs * mS], wts = rets.map(r => r ** 4), ws = wts.reduce((a, b) => a + b, 0);
   const rbar = ws > 0 ? wts.reduce((a, w, k) => a + w * rets[k], 0) / ws : 0, Ke = E.Ke.reduce((a, b) => a + b, 0);
   const rho = (P.SIGMA_E - 1) / P.SIGMA_E, hc = Math.max(1e-3 * E.Kc, 1), hr = Math.max(1e-3 * E.Kr, 1);
 
@@ -1163,42 +1215,53 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff
   // and output flipped step to step.)
   const plan = s => {
     const eYM = eY + em * P.M_K * s, Yf = eYM * Yfull, Wcd = P.W_C * (E.Kc + E.Kq), Wr0 = P.W_R * T0.Ap;
-    // Each market's want at full power. The pool goes to off-world's loads first, then to each market as
-    // far as its grid reaches (renewables, then space solar, then fusion, as the world's dispatch); its
-    // fossil plants make up the rest (fossil carbon and fusion share Earth's heat budget; sunlight adds no heat).
-    const sOff = Math.min(Eoff, pool), pool1 = pool - sOff;
-    let need = 0, PD = 0;
-    for (let m = 0; m < nm; m++) { const n1 = Yf * chi[m] + Wcd * dc[m] + Wr0 * rb[m] + Efood * fd[m] + Ecdr * chi[m]; mo.need[m] = n1; need += n1; PD += gam[m] * n1; }
-    const fr = PD > 0 ? Math.min(1, pool1 / PD) : 0;
+    // Each market's want at full power. Surface solar reaches each market as far as its grid does; space
+    // solar (beamed) and fusion (built at the loads) reach all, off-world's loads first; each market's fossil
+    // plants make up the rest (the world's dispatch order: renewables, space solar, fusion, fossil carbon;
+    // fossil carbon and fusion share Earth's heat budget, sunlight adds no heat).
+    // Each pool goes to the wants it reaches in the world's order (people's food and capture, research's compute,
+    // production's, the robots, output), each class's share alike wherever it reaches: so a pool reaching all
+    // markets alone is the world's dispatch exactly.
+    const sOff = Math.min(Eoff, foot), Wq = P.W_C * E.Kq, Wc = P.W_C * E.Kc;
+    const want = (k, m) => (k === 0 ? Efood * fd[m] + Ecdr * chi[m] : k === 1 ? Wq * dc[m] : k === 2 ? Wc * dc[m] : k === 3 ? Wr0 * rb[m] : Yf * chi[m]);
+    let need = 0;
+    for (let m = 0; m < nm; m++) { let n1 = 0; for (let k = 0; k < 5; k++) n1 += want(k, m); mo.need[m] = n1; need += n1; }
+    const fR = [0, 0, 0, 0, 0], fF = [0, 0, 0, 0, 0];
+    let left = cr;
+    for (let k = 0; k < 5; k++) { let w = 0; for (let m = 0; m < nm; m++) w += gam[m] * want(k, m); fR[k] = w > 0 ? Math.min(1, left / w) : 1; left = Math.max(0, left - fR[k] * w); }
+    left = foot - sOff;
+    for (let k = 0; k < 5; k++) { let w = 0; for (let m = 0; m < nm; m++) w += (1 - gam[m] * fR[k]) * want(k, m); fF[k] = w > 0 ? Math.min(1, left / w) : 1; left = Math.max(0, left - fF[k] * w); }
     // In each market: people's food and shelter first (what the land can't carry), then drawing down CO₂;
     // then research's compute (its budget pays for it), production's compute (the brains, cheap per
     // worker-equivalent), then the robots only as far as their work pays for the power it takes from
     // output (the running share that makes the most output); the rest is output's and its building's.
     // Energy against the capital–labour bundle is a CES of low elasticity, normalized so the output the
     // factors could make is what full energy gives (standard KLE nesting); σ_E → 0 is Leontief.
-    let used = sOff, Ef = 0, sF = sOff, sC = 0, sup = 0, uq = 0, uc = 0, s2 = 0, gap = Math.max(0, Eoff - pool);
+    let usedR = 0, usedF = sOff, Ef = 0, sF = sOff, sC = 0, sup = 0, uq = 0, uc = 0, s2 = 0, gap = Math.max(0, Eoff - foot);
     for (let m = 0; m < nm; m++) {
-      const n1 = mo.need[m], take = gam[m] * n1 * fr, cfm = cfw * pf[m] * phi[m], ef = Math.min(cfm, Math.max(0, n1 - take)), sup0 = take + ef;
+      let tR = 0, tF = 0;
+      for (let k = 0; k < 5; k++) { const w = want(k, m), r = gam[m] * fR[k]; tR += w * r; tF += w * (1 - r) * fF[k]; }
+      const n1 = mo.need[m], take = tR + tF, cfm = cfw * pf[m] * phi[m], ef = Math.min(cfm, Math.max(0, n1 - take)), sup0 = take + ef;
       const f1 = Math.min(Efood * fd[m], sup0), c1 = Math.min(Ecdr * chi[m], sup0 - f1), su = sup0 - f1 - c1;
       const Eq = P.W_C * E.Kq * dc[m], u1 = Eq > 0 ? Math.min(1, su / Eq) : 1, s1 = su - u1 * Eq;
       const Epc = P.W_C * E.Kc * dc[m], u2 = Epc > 0 ? Math.min(1, s1 / Epc) : 1, s2m = Math.max(0, s1 - u2 * Epc);
-      mo.take[m] = take; mo.Ef[m] = ef; mo.s2[m] = s2m; mo.gap[m] = Math.max(0, n1 * (1 + P.MARGIN) - cfm - (PD > 0 ? pool1 * gam[m] * n1 / PD : 0));
-      used += take; Ef += ef; sF += f1; sC += c1; sup += su; uq += u1 * dc[m]; uc += u2 * dc[m]; s2 += s2m; gap += mo.gap[m];
+      mo.take[m] = take; mo.Ef[m] = ef; mo.s2[m] = s2m; mo.gap[m] = Math.max(0, n1 * (1 + P.MARGIN) - cfm - tR - tF);
+      usedR += tR; usedF += tF; Ef += ef; sF += f1; sC += c1; sup += su; uq += u1 * dc[m]; uc += u2 * dc[m]; s2 += s2m; gap += mo.gap[m];
     }
     uq = dcs > 0 ? uq / dcs : 1; uc = dcs > 0 ? uc / dcs : 1;
-    const Er = Math.min(cr, used), Es = Math.min(cs, used - Er), Eu = Math.min(cu, used - Er - Es), sup0 = used + Ef;
+    const Er = Math.min(cr, usedR), Es = Math.min(cs, usedF), Eu = Math.min(cu, usedF - Es), sup0 = usedR + usedF + Ef;
     const outAt = (ur, write = false) => {
-      const T = labour(Lh, E.Kc, E.Kr, z, { c: uc, r: ur, q: uq }, P, E.Kq, bmax, za), Ypot = Kf3 * Math.pow(T.L, 1 - P.ALPHA), wr = P.W_R * T.Ap;
+      const T = lab(E.Kc, E.Kr, { c: uc, r: ur, q: uq }, bmax, write && G ? G.out : null), Ypot = Kf3 * Math.pow(T.L, 1 - P.ALPHA), wr = P.W_R * T.Ap;
       let Y = 0, Eo = 0;
-      for (let m = 0; m < nm; m++) {
-        const X = chi[m] * Ypot, eo = Math.max(0, mo.s2[m] - wr * rb[m]), q = X > 0 ? eo / (eYM * X) : 0, y = X > 0 ? X * energyCES(q, P.SIGMA_E, wE) : 0;
+      for (let i = 0; i < na; i++) {
+        const m = act[i], X = chi[m] * Ypot, eo = Math.max(0, mo.s2[m] - wr * rb[m]), q = X > 0 ? eo / (eYM * X) : 0, y = X > 0 ? X * energyCES(q, P.SIGMA_E, wE) : 0;
         Y += y; Eo += eo;
         if (write) { mo.Y[m] = y; mo.q[m] = q; }
       }
       return { T, Ypot, Eo, Y };
     };
     // The robots' share their power allows (W_R Ap ≤ s2, inverting the soft-min), then the best within it.
-    const Tc = labour(Lh, E.Kc, E.Kr, z, { c: uc, r: 1, q: uq }, P, E.Kq, bmax, za), xP = P.PHI * Tc.Aprod, aMax = s2 / P.W_R;
+    const Tc = lab(E.Kc, E.Kr, { c: uc, r: 1, q: uq }, bmax), xP = P.PHI * Tc.Aprod, aMax = s2 / P.W_R;
     let urMax = 1;
     if (xP > aMax && Tc.bodies > 0) urMax = Math.min(1, aMax > 0 ? xP / Math.pow(Math.pow(xP / aMax, 4) - 1, 0.25) / Tc.bodies : 0);
     // All the robots run unless fewer running makes measurably more (a part in 10⁶): where energy
@@ -1272,7 +1335,7 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff
     // only once the fleet could all run, a robot's return jumped from nothing to the bottleneck's
     // worth as power came free, and a step's saving went to robots: below, at most what the ramp fields.)
     const MPf = E.Kf > 0 ? sKL * P.ALPHA * Y / E.Kf : Infinity;
-    const MPc = YL > 0 && uc >= 1 ? Math.max(0, sKL * YL * Math.max(0, labour(Lh, E.Kc + hc, E.Kr, z, run, P, E.Kq, bmax, za).L - T.L) / hc - lamE * P.W_C) : 0;
+    const MPc = YL > 0 && uc >= 1 ? Math.max(0, sKL * YL * Math.max(0, lab(E.Kc + hc, E.Kr, run, bmax).L - T.L) / hc - lamE * P.W_C) : 0;
     let wf = 1, wc = 0;
     if (MPf !== Infinity) { const a = MPf ** 4, b = MPc ** 4, t = a + b; if (t > 0) { wf = a / t; wc = b / t; } }
     const RU = MPf === Infinity ? Infinity : Math.max(MPf / (P.DELTA_F + P.R_MIN), MPc / (P.DELTA_C + P.R_MIN)) / emb;
@@ -1286,7 +1349,7 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff
     // had outgrown it).
     let Rr = 0;
     if (YL > 0 && ur >= urMax && urMax >= 1) {
-      const Tu = labour(Lh, E.Kc, E.Kr, z, run, P, E.Kq, Infinity, za), Tr = labour(Lh, E.Kc, E.Kr + hr, z, run, P, E.Kq, Infinity, za);
+      const Tu = lab(E.Kc, E.Kr, run, Infinity), Tr = lab(E.Kc, E.Kr + hr, run, Infinity);
       const gain = sKL * YL * Math.max(0, Tr.L - Tu.L) / hr, cost = lamE * P.W_R * Math.max(0, Tr.Ap - Tu.Ap) / hr;
       Rr = gain / (cost + (P.DELTA_R + P.R_MIN) * emb);
     }
@@ -1308,7 +1371,7 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, Efood = 0, Eoff
     st = plan(0.5 * (a + b));
   }
   const { Y, Ypot, Eo, T, run, Er, Es, Eu, Ef, sup, need, Ie, Ies, Iq, Ir, Irob, wf, wc, ApE, ApS } = st, avail = Ypot > 0 ? Y / Ypot : 1;
-  { let g = 0, gp = 0, nw = 0, ng = 0; for (let m = 0; m < nm; m++) { g += mo.gap[m]; gp += mo.gap[m] * phi[m]; nw += mo.need[m]; ng += mo.need[m] * gam[m]; } mk.phiG = g > 0 ? gp / g : phiF; mk.gR0 = nw > 0 ? ng / nw : 1; }   // where the next fossil plants would stand; the pool's reach
+  { let g = 0, gp = 0, nw = 0, ng = 0; for (let m = 0; m < nm; m++) { g += mo.gap[m]; gp += mo.gap[m] * phi[m]; nw += mo.need[m]; ng += mo.need[m] * gam[m]; } mk.phiG = g > 0 ? gp / g : phiF; mk.gR0 = nw > 0 ? ng / nw : 1; }   // where the next fossil plants would stand; surface solar's reach
   const Ica = (1 - P.S_IT) * Ir * wc, Ic = P.S_IT * Ir + Ica, Ir_ = Irob, If = (1 - P.S_IT) * Ir * wf;
   // Labs keep research's share of AI's compute: for each unit deployed, Q_R/(1 − Q_R) for training and research.
   const Iq2 = Math.min(If, P.Q_R / (1 - P.Q_R) * Ica), IfNet = If - Iq2;
@@ -3115,6 +3178,103 @@ export class People {
   }
 
   /**
+   * AI by polity (batch 4.5; K_AI, R_LEAK, CL_MAX, T_CL): the groups for the world's step (`labourG`), each
+   * the compute, robots, research minds and models its polities hold (by their shares of each place; the
+   * stateless one group), its AI knowledge ALG of its researchers' learning and the rest production's, and the
+   * models it holds moved toward the leader's by the leak, less the leader's closure. Writes this.race: the
+   * leader (its largest polity), its margin in years (its frontier's lead over the next at the frontier's pace),
+   * the groups within a year of it, the closure toward them (compute-weighted). Null before any compute.
+   */
+  aiGroups(E, z, dt) {
+    const P = this.P, nL = this.nL, pol = this.pol, list = pol.list, KPL = KPOL, wi = this.wi, N = this.Ntot, zl = this.zl, sR = this.sR, id = pol.id, sh = pol.s;
+    const L = list.length, xF = this.xF && this.xF.length === nL ? this.xF : (this.xF = new Float64Array(nL).fill(-Infinity));
+    const pk = this.aiPk && this.aiPk.D.length >= L + 1 ? this.aiPk : (this.aiPk = Object.fromEntries(['D', 'B', 'm', 'mz', 'xh'].map(k => [k, new Float64Array(2 * L + 64)])));
+    const { D, B, m, mz, xh } = pk;
+    D.fill(0); B.fill(0); m.fill(0); mz.fill(0); xh.fill(-Infinity);
+    let Dt = 0;
+    const acc = (k, w, d, b, mm, c, lab) => { D[k] += w * d; B[k] += w * b; m[k] += w * mm; mz[k] += w * mm * zl[c]; if (lab && w > 0) xh[k] = Math.max(xh[k], xF[c] + Math.log10(w)); };
+    for (let c = 0; c < nL; c++) {
+      const d = wi.D[c], b = wi.B[c], mm = (sR ? sR[c] : 1) * N[c], lab = d > 0 || xF[c] > -Infinity;
+      if (!(d > 0 || b > 0 || mm > 0)) continue;
+      Dt += d;
+      let held = 0;
+      for (let j = 0; j < KPL; j++) { const k = id[KPL * c + j]; if (k < 0) break; held += sh[KPL * c + j]; acc(k, sh[KPL * c + j], d, b, mm, c, lab); }
+      acc(L, Math.max(0, 1 - held), d, b, mm, c, lab);
+    }
+    if (!(Dt > 0)) { this.aiG = null; return null; }
+    // The groups: the K_AI polities with the most compute, the rest, the stateless.
+    const order = [];
+    for (let k = 0; k < L; k++) if (D[k] > 0 || xh[k] > -Infinity) order.push(k);
+    order.sort((a, b) => D[b] - D[a]);
+    const K = Math.min(P.K_AI, order.length), n = K + 2;
+    let G = this.aiG;
+    if (!G || G.n !== n) G = this.aiG = { n, ...Object.fromEntries(['dc', 'rb', 'za', 'xH', 'Dg', 'Bg', 'own', 'cl', 'like'].map(k => [k, new Float64Array(n)])), top: new Int32Array(n), out: Object.fromEntries(['Ac', 'Ap', 'x', 'bc'].map(k => [k, new Float64Array(n)])) };
+    const gOf = this.aiGof && this.aiGof.length >= L + 1 ? this.aiGof : (this.aiGof = new Int32Array(2 * L + 64));
+    gOf.fill(K, 0, L); gOf[L] = K + 1;
+    order.forEach((k, i) => { if (i < K) gOf[k] = i; });
+    const mg = new Float64Array(n), mzg = new Float64Array(n);
+    G.Dg.fill(0); G.Bg.fill(0); G.xH.fill(-Infinity); G.top.fill(-1);
+    let Bt = 0;
+    for (let k = 0; k <= L; k++) {
+      const g = gOf[k];
+      G.Dg[g] += D[k]; G.Bg[g] += B[k]; mg[g] += m[k]; mzg[g] += mz[k]; Bt += B[k];
+      if (xh[k] > G.xH[g]) G.xH[g] = xh[k];
+      if (k < L && (G.top[g] < 0 || D[k] > D[G.top[g]])) G.top[g] = k;
+    }
+    const Kt = E.Kc + E.Kq, zA = E.za || z;
+    for (let g = 0; g < n; g++) {
+      G.dc[g] = G.Dg[g] / Dt; G.rb[g] = Bt > 0 ? G.Bg[g] / Bt : G.dc[g];   // the first robots go where the compute is
+      G.za[g] = P.ALG * (mg[g] > 0 ? mzg[g] / mg[g] : zA) + (1 - P.ALG) * z;
+      G.own[g] = Math.max(capability(Kt * G.dc[g], G.za[g], P).x, G.xH[g]);   // the best it has: its own run, its models
+    }
+    // The leader, its margin in years (at the frontier's pace), and each group's models moved toward its by the leak.
+    let lead = 0;
+    for (let g = 1; g < n; g++) if (G.own[g] > G.own[lead]) lead = g;
+    let second = -Infinity;
+    for (let g = 0; g < n; g++) if (g !== lead && G.dc[g] > 0 && G.own[g] > second) second = G.own[g];
+    const R = this.race || (this.race = {}), F = G.own[lead], pace = R.F != null && this.t > R.t ? Math.max(1e-3, (F - R.F) / (this.t - R.t)) : 1;
+    R.F = F; R.t = this.t;
+    const margin = Number.isFinite(second) ? Math.min(100, (F - second) / pace) : 100, kl = G.top[lead], ql = kl >= 0 ? list[kl] : null;
+    const S = P.TOR, Dsim = P.D_SIM, like = (a, b) => { if (!a || !b || !a.X || !b.X) return 0.5; const dx = wrap(a.X[0] - b.X[0], S), dy = wrap(a.X[1] - b.X[1], S); return 1 / (1 + (dx * dx + dy * dy) / (Dsim * Dsim)); };
+    let near = 0, clw = 0, cls = 0;
+    for (let g = 0; g < n; g++) {
+      G.xH[g] = G.own[g];
+      if (g === lead) { G.cl[g] = 0; G.like[g] = 1; continue; }
+      const q = G.top[g] >= 0 ? list[G.top[g]] : null, lk = like(q, ql), x = q && ql && ql.G > 0 ? (q.G || 0) / ql.G : 0, thr = x * x / (1 + x * x);
+      const cl = P.CL_MAX * thr * (1 - lk) * (1 - Math.exp(-margin / P.T_CL));
+      G.cl[g] = cl; G.like[g] = lk;
+      G.xH[g] = G.own[g] + (1 - Math.exp(-P.R_LEAK * lk * (1 - cl) * dt)) * Math.max(0, F - G.own[g]);
+      if (G.dc[g] > 0 && (F - G.xH[g]) / pace < 1) near++;
+      clw += G.dc[g] * cl; cls += G.dc[g];
+    }
+    Object.assign(R, { lead: kl, margin, near, closure: cls > 0 ? clw / cls : 0, frontier: F });
+    G.gOf = gOf; G.L = L;
+    return G;
+  }
+
+  /**
+   * After the world's step (batch 4.5): each lab's models are its holders' (the share-weighted frontier of the
+   * groups holding it, kept: a lab doesn't forget), and where the machines' work stands for the next step's
+   * places (`aiW`: each group's cognitive work where its datacenters are, its physical where its robots are).
+   */
+  aiAfter(G) {
+    const nL = this.nL, pol = this.pol, KPL = KPOL, wi = this.wi, id = pol.id, sh = pol.s, xF = this.xF, gOf = G.gOf, L = G.L, o = G.out;
+    const w = this.aiW && this.aiW.length === nL ? this.aiW : (this.aiW = new Float64Array(nL));
+    let tot = 0;
+    for (let g = 0; g < G.n; g++) tot += o.Ac[g] + o.Ap[g];
+    for (let c = 0; c < nL; c++) {
+      w[c] = 0;
+      const d = wi.D[c], b = wi.B[c];
+      if (!(d > 0 || b > 0)) continue;
+      let held = 0, xs = 0;
+      const one = (g, s1) => { xs += s1 * G.xH[g]; if (tot > 0) w[c] += s1 * ((G.Dg[g] > 0 ? o.Ac[g] * d / G.Dg[g] : 0) + (G.Bg[g] > 0 ? o.Ap[g] * b / G.Bg[g] : 0)) / tot; };
+      for (let j = 0; j < KPL; j++) { const k = id[KPL * c + j]; if (k < 0) break; held += sh[KPL * c + j]; one(gOf[k], sh[KPL * c + j]); }
+      one(gOf[L], Math.max(0, 1 - held));
+      if (d > 0 && Number.isFinite(xs)) xF[c] = Math.max(xF[c], xs);
+    }
+  }
+
+  /**
    * Each place's part of the world's output (batch 4.5): its productivity fc A(z) (its cities' elite
    * organizing it, `Classes.fC`; its knowledge, against the best place's) on its shares of the world's
    * fixed capital k (its factories and railways) and of the work l: (1 − sA) its workers' and sA its
@@ -3129,11 +3289,13 @@ export class People {
     const o = this.rOut && this.rOut.length === nL ? this.rOut : (this.rOut = new Float64Array(nL)), gw = this.rW && this.rW.length === nL ? this.rW : (this.rW = new Float64Array(nL));
     const kc = this.kCap && this.kCap.length === nL ? this.kCap : (this.kCap = new Float64Array(nL));
     const cog = Math.max(0, (E.AAI || 0) - (E.AIr || 0) - (E.Ap || 0)), phys = E.Ap || 0, wA = cog + phys > 0 ? cog / (cog + phys) : 0.5;
-    let zmax = -Infinity, so = 0, sF = 0, sD = 0, sB = 0;
-    for (let c = 0; c < nL; c++) { sF += wi.F[c] + wi.L[c] + (wi.G ? wi.G[c] : 0); sD += wi.D[c]; sB += wi.B[c]; if (ind[c] > 0 && N[c] > 0 && zc[c] > zmax) zmax = zc[c]; }
+    let zmax = -Infinity, so = 0, sF = 0, sD = 0, sB = 0, sw = 0;
+    const aw0 = this.aiW && this.aiW.length === nL ? this.aiW : null;
+    for (let c = 0; c < nL; c++) { sF += wi.F[c] + wi.L[c] + (wi.G ? wi.G[c] : 0); sD += wi.D[c]; sB += wi.B[c]; if (aw0) sw += aw0[c]; if (ind[c] > 0 && N[c] > 0 && zc[c] > zmax) zmax = zc[c]; }
+    const aw = sw > 0.5 ? aw0 : null;   // AI's work by polity where its machines stand (`aiAfter`), else the world's split
     for (let c = 0; c < nL; c++) {
       const lw = (1 - sA) * lfp[c] * N[c] * ind[c] * (this.labH ? this.workH(c) : 1) / Lh;
-      const lm = sA * ((sD > 0 ? wA * wi.D[c] / sD : 0) + (sB > 0 ? (1 - wA) * wi.B[c] / sB : 0)) / ((sD > 0 ? wA : 0) + (sB > 0 ? 1 - wA : 0) || 1), l = lw + lm;
+      const lm = aw ? sA * aw[c] : sA * ((sD > 0 ? wA * wi.D[c] / sD : 0) + (sB > 0 ? (1 - wA) * wi.B[c] / sB : 0)) / ((sD > 0 ? wA : 0) + (sB > 0 ? 1 - wA : 0) || 1), l = lw + lm;
       kc[c] = l > 0 ? a + (1 - a) * lm / l : a;
       if (!(l > 0)) { o[c] = 0; gw[c] = 0; continue; }
       const A = Math.exp(P.THETA_I * (zc[c] - zmax)), k = sF > 0 ? (wi.F[c] + wi.L[c] + (wi.G ? wi.G[c] : 0)) / sF : 0;   // against the best's
@@ -3321,10 +3483,18 @@ export class People {
     // (footloose: their power is the pool's). Fossil plants by market where their power pays (its worth there
     // on the fuel it gets, against where the next would stand), for the wear of those there and the shortfall
     // closed over T_BUILD, among its places by their output.
-    const lb = E.lamE || 0, pG = M && M.phiG > 0 ? M.phiG : 1, cfu = E.cfu || 0;
+    const lb = E.lamE || 0, pG = M && M.phiG > 0 ? M.phiG : 1, cfu = E.cfu || 0, aG = this.aiG;
     let sd = 0, sP = 0;
-    const cheap = m => (M && lb > 0 && lam[m] > 0 ? 2 * sig(Math.log(lb / lam[m]) / P.W_INV) : 1);
-    for (let c = 0; c < nL; c++) sd += inv[c] * cheap(mOf[c]);
+    // Chips under controls (batch 4.5; a9: models are controlled as chips are): a place's datacenters × (1 −
+    // the leader's closure toward its holders), the chips withheld going where they may.
+    const ctl = c => {
+      if (!aG || !aG.gOf || aG.L !== list.length) return 1;
+      let held = 0, x = 0;
+      for (let j = 0; j < KPL; j++) { const k = id[KPL * c + j]; if (k < 0) break; held += s[KPL * c + j]; x += s[KPL * c + j] * aG.cl[aG.gOf[k]]; }
+      return 1 - x - Math.max(0, 1 - held) * aG.cl[aG.gOf[aG.L]];
+    };
+    const cheap = (m, c) => (M && lb > 0 && lam[m] > 0 ? 2 * sig(Math.log(lb / lam[m]) / P.W_INV) : 1) * ctl(c);
+    for (let c = 0; c < nL; c++) sd += inv[c] * cheap(mOf[c], c);
     for (let m = 0; m < nm; m++) {
       const ph = M ? M.phi[m] : 1, r = M && lb > 0 ? 2 * sig(Math.log(Math.max(lam[m] * ph, 1e-300) / (lb * pG)) / P.W_INV) : 1;
       wP[m] = r * (P.DELTA_E * (M ? M.pf[m] : 1) * K0.P + (M && cfu * ph > 0 ? M.out.gap[m] / (cfu * ph * P.T_BUILD) : 0));
@@ -3332,7 +3502,7 @@ export class People {
     }
     if (!(sP > 0)) for (let m = 0; m < nm; m++) { wP[m] = om[m]; sP += om[m]; }
     for (let c = 0; c < nL; c++) {
-      const m = mOf[c], x = si > 0 ? inv[c] / si : 0, xd = sd > 0 ? inv[c] * cheap(m) / sd : x, xp = sP > 0 && om[m] > 0 ? wP[m] / sP * o[c] / om[m] : 0;
+      const m = mOf[c], x = si > 0 ? inv[c] / si : 0, xd = sd > 0 ? inv[c] * cheap(m, c) / sd : x, xp = sP > 0 && om[m] > 0 ? wP[m] / sP * o[c] / om[m] : 0;
       wi.D[c] = wi.D[c] * eC + bD * xd; wi.B[c] = wi.B[c] * eR + bB * x; wi.U[c] = wi.U[c] * eE + bU * x; wi.P[c] = wi.P[c] * eE + bP * xp;
     }
     this.syncCapital(E);
@@ -3462,8 +3632,9 @@ export class People {
       const K0 = { F: E.Kf, D: E.Kc + E.Kq, B: E.Kr, P: E.Ke[0], U: E.Ke[2] };
       // The world's output is its places' (`placeShares`): its TFP A(zmax) Σ o.
       const sh = Lh > 0 ? this.placeShares(E, Lh) : null, Aw = sh && sh.so > 0 ? P.A_I0 * ex(P.THETA_I * (sh.zmax - P.Z_IND)) * sh.so : null;
-      const M = sh ? this.markets(z, wantC) : null;   // energy by market (`markets`, `fuel`)
-      industrialStep(E, { Lh, z, za, A: Aw, M, Efood, Eoff, Ecdr, ending: end, sA, capR: this.solarRoom(), capS: this.swarmRoom(), keepF: 1 - phase, heatB: pause && pause.preserve ? P.HEAT_MAX * (1 - phase) + P.HEAT_HELD * phase : null }, dt, P);
+      const M = sh ? this.markets(z, wantC) : null, G = this.aiGroups(E, z, dt);   // energy by market (`markets`, `fuel`); AI by polity (`aiGroups`)
+      industrialStep(E, { Lh, z, za, A: Aw, M, G, Efood, Eoff, Ecdr, ending: end, sA, capR: this.solarRoom(), capS: this.swarmRoom(), keepF: 1 - phase, heatB: pause && pause.preserve ? P.HEAT_MAX * (1 - phase) + P.HEAT_HELD * phase : null }, dt, P);
+      if (G) this.aiAfter(G);
       this.placeSolar(E.Er);
       this.offBots = Math.max(this.offBots, E.ApS || 0); this.swPeak = Math.max(this.swPeak, E.cs || 0);
       const gF = Efood + Eoff > 0 ? E.EfoodGot / (Efood + Eoff) : 1;
@@ -4070,7 +4241,7 @@ export class People {
       once('peak', F.peakFos > 1e11 && E.Ef < 0.9 * F.peakFos, () => `fossil carbon's peak passed (${(F.peakFos / 1e12).toFixed(1)} TW; ${this.emitted.toFixed(0)} Pg C burned, ${E.S.toFixed(0)} left)`);
       once('renewables', E.Er > E.Ef && E.Er > 1e11, () => `renewables pass fossil carbon (${(E.Er / 1e12).toFixed(1)} TW)`);
       if (F.present && !this.ending) this.drawEnding();
-      once('present', E.beta >= 0.15, () => `early takeoff (β_c 0.15; effective compute ${E.x.toFixed(2)} orders from 20%'s, compute ${E.Kc.toExponential(2)} sy): ${(this.t - (this.events.find(e => e.kind === 'industry') || { t: this.t }).t).toFixed(0)} yr after industry, ${(people / 1e9).toFixed(2)} billion people, ${((E.Ef + E.Er + E.Eu) / 1e12).toFixed(1)} TW (fossil ${(100 * E.Ef / Math.max(1, E.Ef + E.Er + E.Eu)).toFixed(0)}%), ${this.emitted.toFixed(0)} Pg C burned, CO₂ ${this.co2.toFixed(0)} ppm; ${(E.Y / people).toFixed(1)} sy of goods a person, K/Y ${(E.Kf / E.Y).toFixed(2)}, output at ${(100 * E.avail).toFixed(0)}% of its factors', famine ${(1000 * (this.famine / Math.max(1, people))).toFixed(2)}‰/yr (Earth's now: ~265 yr, 8.2, ~19 TW at ~80%, ~500 Pg C, ~425 ppm, ~20–25 sy, K/Y ~3–4; from memory)`);
+      once('present', E.beta >= 0.15, () => `early takeoff (β_c 0.15; effective compute ${E.x.toFixed(2)} orders from 20%'s, compute ${E.Kc.toExponential(2)} sy): ${(this.t - (this.events.find(e => e.kind === 'industry') || { t: this.t }).t).toFixed(0)} yr after industry, ${(people / 1e9).toFixed(2)} billion people, ${((E.Ef + E.Er + E.Eu) / 1e12).toFixed(1)} TW (fossil ${(100 * E.Ef / Math.max(1, E.Ef + E.Er + E.Eu)).toFixed(0)}%), ${this.emitted.toFixed(0)} Pg C burned, CO₂ ${this.co2.toFixed(0)} ppm; ${(E.Y / people).toFixed(1)} sy of goods a person, K/Y ${(E.Kf / E.Y).toFixed(2)}, output at ${(100 * E.avail).toFixed(0)}% of its factors', famine ${(1000 * (this.famine / Math.max(1, people))).toFixed(2)}‰/yr; AI's leader ${this.race ? `${this.race.margin.toFixed(1)} yr ahead, ${this.race.near} within a year, closure ${(100 * this.race.closure).toFixed(0)}%` : '–'} (Earth's now: ~265 yr, 8.2, ~19 TW at ~80%, ~500 Pg C, ~425 ppm, ~20–25 sy, K/Y ~3–4; from memory)`);
       once('robots', E.Ap > P.PHI * E.Lh && E.Lh > 0, () => `robots' work passes people's physical work (β_p ${E.betaP.toFixed(2)}, ${E.bodies.toExponential(2)} bodies)`);
       once('compute', E.AAI > E.Lh && E.Lh > 0, () => `AI's labour passes people's (β ${E.beta.toFixed(2)}, ${(people / 1e9).toFixed(2)} billion people)`);
       once('fusion', E.Eu > E.Er && E.Eu > 1e11, () => `fusion passes renewables (${(E.Eu / 1e12).toFixed(0)} TW)`);
@@ -4097,7 +4268,7 @@ export class People {
     once('extinct', F.present && people < 1e4, () => `the last people die`);
     const h = this.history;
     h.push({ t: this.t, dt, people, minds, O: this.O, food: this.food, zmax, peoples: this.ids.nPeoples, states: this.pol.nStates, stTop: this.pol.topShare, stHeld: people > 0 ? this.pol.heldN / people : 0, farm: earth > 0 ? farm / earth : 0, ind: earth > 0 ? indp / earth : 0,
-      Y: E.Y, Kf: E.Kf, Kc: E.Kc, Kq: E.Kq, Kr: E.Kr, AI: E.AAI, x: E.x, ze: E.z, za: E.za, Ap: E.Ap, beta: E.beta, betaP: E.betaP, avail: E.avail, Ef: E.Ef, Er: E.Er, Eu: E.Eu, Emat: E.Emat, Ecomp: E.Ecomp,
+      Y: E.Y, Kf: E.Kf, Kc: E.Kc, Kq: E.Kq, Kr: E.Kr, AI: E.AAI, x: E.x, ze: E.z, za: E.za, Ap: E.Ap, margin: this.race ? this.race.margin : null, near: this.race ? this.race.near : 0, beta: E.beta, betaP: E.betaP, avail: E.avail, Ef: E.Ef, Er: E.Er, Eu: E.Eu, Emat: E.Emat, Ecomp: E.Ecomp,
       energy: E.Ef + E.Er + E.Eu + (E.Es || 0), Es: E.Es || 0, co2: this.co2, earth, space: this.space, fert: this.fert, room: this.room, hab: this.hab, mined: this.mined, flow: this.flow, ApE: E.ApE || 0, hE: this.hE, boiled: this.boiled, dis: this.dis, sA: E.sA || 0, geo: this.forcing.geo, removed: this.removed, Ft: this.Ft, fossil: E.S, X: E.X, heat: this.forcing.heat, aer: this.forcing.aer,
       soil: farmA > 0 ? soilF / farmA : 0, farmA, famine: earth > 0 ? this.famine / earth : 0, pDeaths: this.disD, nPath: this.pathogens.circulating() });
     // The dial runs out where the minds double in under a day over the last few steps (one step's

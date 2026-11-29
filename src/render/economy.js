@@ -66,7 +66,7 @@ export function economyOf({ m, npp = 0, meanT = 0, pco2 = 280, pco20 = 280, rain
       output: ind ? (h.earth >= 1e3 ? `income ${income >= 1e6 ? sci(income) : g2(income)}×` : `${sci(Y)} sy/yr`) : null,
       energy: ind ? watts(allE) : null,
       space: ind && (h.Es >= 1e9 || h.space >= 1e3) ? (sunShare >= 1e-3 ? `${pc(sunShare)} of the Sun` : h.Es >= 1e9 ? watts(h.Es) : count(h.space)) : null,
-      compute: ai ? count(h.AI) : null,
+      compute: ai ? (h.margin != null && h.margin < 100 ? `${count(h.AI)}, lead ${h.margin < 10 ? h.margin.toFixed(1) : Math.round(h.margin)} yr` : count(h.AI)) : null,   // AI's labour; the leading polity's margin (batch 4.5)
       robots: bots ? (work ? (ApE < 0.99 * h.Ap ? `${count(h.Ap)}, ${count(ApE)} on Earth` : count(h.Ap)) : `${count(E.bodies)} idle`) : null,
     },
     // Misaligned, AI's nodes are drawn in the red.
