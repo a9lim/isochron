@@ -1,5 +1,5 @@
-// Distributaries (src/engine/lakes.js, `distributaries`): a big river on its coastal plain splits toward a second
-// course of its own to the sea, the drainage stays ordered (no cell before one it drains to), and the water is kept.
+// Distributaries (src/engine/lakes.js, `distributaries`): a big river on its plain splits toward a second course of its
+// own to the sea (never meeting the main one's), the drainage stays ordered (no cell before one it drains to), and the water is kept.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildGrid } from '../src/grid/icosphere.js';
@@ -26,12 +26,12 @@ test('a big river splits on its coastal plain, the drainage stays ordered, and t
   const w = new Float64Array(n);
   for (let i = 0; i < n; i++) if (!sea[i]) w[i] = Math.abs(Math.atan2(g.pos[3 * i + 1], g.pos[3 * i])) < 0.05 ? 5 * DELTAS.Q : 1;
   const Q = accumulatePass(rt, w, new Float64Array(n));
-  distributaries(g, lakes, rt, Q, sea, 0);
+  distributaries(g, lakes, rt, Q, sea);
   assert.ok(rt.splits > 0, 'the big river splits');
   assert.equal(rt.count, n, 'every cell ordered (no loop)');
   for (let i = 0; i < n; i++) {
     if (rt.rcv2[i] < 0) continue;
-    assert.ok(Q[i] >= DELTAS.Q && z[i] <= DELTAS.Z && rt.split[i] > 0 && rt.split[i] <= 0.5, `a split at ${i}: Q ${Q[i]}, ground ${z[i]} km, share ${rt.split[i]}`);
+    assert.ok(Q[i] >= DELTAS.Q && rt.split[i] > 0 && rt.split[i] <= 0.5, `a split at ${i}: Q ${Q[i]}, share ${rt.split[i]}`);
     assert.notEqual(rt.rcv2[i], rt.rcv[i]);
   }
   // Each cell after every cell it drains to.

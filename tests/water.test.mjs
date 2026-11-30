@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Planet } from '../src/engine/planet.js';
 import { accumulatePass } from '../src/engine/landscape.js';
 import { traceRivers } from '../src/render/rivers.js';
-import { drainage } from '../src/engine/lakes.js';
+import { drainage, DELTAS } from '../src/engine/lakes.js';
 import { fieldsOf } from '../src/engine/peoplelink.js';
 import { FLOODS } from '../src/engine/floods.js';
 
@@ -127,15 +127,16 @@ test('rivers run off an ice sheet over its surface: never up it, and none drawn 
 test("the rivers the people and the sea's mouths read follow the climate's runoff", () => {
   // Planet.rivers: the year's mean discharge down the lakes' drainage from the climate's runoff as it is now (the
   // landscape's own discharge, routed only when it steps, had held its opening's uniform runoff through the people's era).
-  // The floods' evaporation, from the months' runoff, held out (tests/floods.test.mjs).
-  const P = planet(), c = P.climate, n = P.grid.n, base = P.land.base, run0 = Float32Array.from(c.runoff), H0 = FLOODS.H_STAGE;
-  FLOODS.H_STAGE = 0; c.version++;
+  // The floods' evaporation, from the months' runoff, and the distributaries, past a threshold of discharge, held out
+  // (tests/floods.test.mjs, tests/deltas.test.mjs).
+  const P = planet(), c = P.climate, n = P.grid.n, base = P.land.base, run0 = Float32Array.from(c.runoff), H0 = FLOODS.H_STAGE, D0 = DELTAS.Q;
+  FLOODS.H_STAGE = 0; DELTAS.Q = Infinity; c.version++;
   const at = () => Float64Array.from(fieldsOf(P).discharge);   // as the people's fields carry it (and the sea's mouths, Life.seaInputs)
   const Q1 = at();
   for (let i = 0; i < n; i++) c.runoff[i] = 2 * run0[i];
   c.version++;
   const Q2 = at();
-  c.runoff.set(run0); FLOODS.H_STAGE = H0; c.version++;
+  c.runoff.set(run0); FLOODS.H_STAGE = H0; DELTAS.Q = D0; c.version++;
   let land = 0, off = 0, top = 0;
   for (let i = 0; i < n; i++) if (!base[i]) { land++; top = Math.max(top, Q1[i]); if (Math.abs(Q2[i] - 2 * Q1[i]) > 1e-4 * Math.max(1, Q1[i])) off++; }
   assert.ok(top > 0 && off === 0, `twice the runoff twice the discharge (${off} of ${land} land cells off)`);

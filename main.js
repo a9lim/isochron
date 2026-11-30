@@ -247,7 +247,7 @@ function show(m, mode) {
     for (const r of rivers) capOf(r);
     for (const r of riversGone) capOf(r);
     // Cut where the drawn lakes' shores cross them (overlay.js, lakeAlong).
-    if (lakesDrawn) lakeAlong(grid, rivers.concat(riversGone), lakesDrawn.draw);
+    if (lakesDrawn) lakeAlong(grid, rivers.concat(riversGone), lakesDrawn.stable || lakesDrawn.draw);
   }
   if (globe) uploadSurface(m, mode);
   void old;
@@ -335,7 +335,7 @@ let lakesDrawn = null;
 function onLakes(m) {
   lakesDrawn = m;
   if (globe) globe.setLakes(m.draw, m.salt, m.tint);
-  if (rivers) lakeAlong(grid, rivers.concat(riversGone), m.draw);
+  if (rivers) lakeAlong(grid, rivers.concat(riversGone), m.stable || m.draw);   // the lakes' stable water (src/engine/worker.js, sendLakes)
   drawDirty = true;
 }
 // The plants' cover as the Relief view draws it (src/engine/life.js), and the land's and the sea's carbon.

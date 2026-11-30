@@ -121,14 +121,14 @@ export function surfaceFields(grid, tec, land, ice, lakes = null) {
  */
 export const LAKE_DRY = -0.05, LAKE_WET = 0.05;
 const PIN = 0.1;
-export function lakeFields(grid, tec, lakes, iceH = null, flood = null) {
+export function lakeFields(grid, tec, lakes, iceH = null, flood = null, wet = lakes.wet) {
   const n = grid.n, nbrOff = grid.nbrOff, nbr = grid.nbr, sea = tec.sea;
   const land = i => !sea[i];
   const draw = new Float32Array(n), salt = new Float32Array(n), tint = new Float32Array(n), tmp = new Float32Array(n);
   const side = new Int8Array(n);       // +1 drawn as water, −1 dry, 0 partly wet
   const DRY = LAKE_DRY;
   for (let i = 0; i < n; i++) {
-    const w = land(i) && !(iceH && iceH[i] > 20) ? Math.max(lakes.wet[i], flood ? lakes.wet[i] + flood[i] : 0) : 0;
+    const w = land(i) && !(iceH && iceH[i] > 20) ? wet[i] + (flood ? flood[i] : 0) : 0;
     draw[i] = w >= 0.5 ? LAKE_WET : w > 0 ? DRY * (1 - 2 * w) : DRY;
     side[i] = w >= 0.5 ? 1 : w > 0 ? 0 : -1;
     salt[i] = lakes.salt[i];

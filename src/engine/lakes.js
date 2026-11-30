@@ -802,45 +802,36 @@ function drainOrder(n, rcv, rcv2) {
 }
 
 /**
- * Distributaries (synthesis on the standard picture: a river aggrading where it reaches its base level spreads by
- * avulsion over the plain it builds, a delta's or an inland fan's; the share by slope as multiple-flow routing gives it,
- * standard: Freeman 1991, from memory). Where a river of at least Q (m³/s, the year's mean `Qy`) runs on ground within Z
- * (km) of where it ends (the sea, or a closed lake's level) and within D km of it, outside the lakes, it splits toward a
- * second neighbour lower on the ground whose slope is at least R of its main course's and whose own course
- * keeps apart from the main one's to its end: that share of its water (the slopes' share, at most a half) goes there.
+ * Distributaries (synthesis on the standard picture: a river aggrading over the plain it builds spreads by avulsion, a
+ * delta's or an inland fan's, and now and then one divides between two basins, as the Orinoco through the Casiquiare;
+ * the share by slope as multiple-flow routing gives it, standard: Freeman 1991, from memory). Where a river of at least
+ * Q (m³/s, the year's mean `Qy`) runs outside the lakes, it splits toward a second neighbour lower on the ground (the
+ * lakes' routed height: on a delta's plain the routing's filled surface is flat) whose slope is at least R of its main
+ * course's and whose own course never meets the main one's, reaching an end of its own (a course that rejoins is an
+ * anabranch, which the grid's scale leaves as one river): the slopes' share of its water, at most a half, goes there.
  * Adds `rcv2` and `split` to the drainage `rt` and orders it again. The landscape's erosion keeps one receiver.
  */
-export const DELTAS = { Q: 1000, Z: 0.03, D: 300, R: 0.5 };
-export function distributaries(grid, lakes, rt, Qy, sea, seaLevel) {
-  const n = grid.n, { nbrOff, nbr, dist } = grid, rcv = rt.rcv, zf = lakes.z, D = DELTAS;   // the ground (the lakes' routed height: on a delta's plain the routing's filled surface is flat)
-  const rcv2 = new Int32Array(n).fill(-1), split = new Float32Array(n);
-  const steps = Math.max(2, Math.round(D.D / (6371 * Math.sqrt(4 * Math.PI / n))));
-  // Each cell's end (the sea or a closed lake's sink) and its steps to it, down the main course.
-  const end = new Int32Array(n).fill(-1), hops = new Int32Array(n).fill(1 << 30);
-  for (let k = 0; k < rt.count; k++) {
-    const i = rt.order[k], r = rcv[i];
-    if (r < 0) { end[i] = i; hops[i] = 0; } else { end[i] = end[r]; hops[i] = hops[r] + 1; }
-  }
-  const level = i => (sea[i] ? seaLevel : lakes.lakeId[i] >= 0 ? lakes.level[lakes.lakeId[i]] : zf[i]);
-  const mark = new Int32Array(n).fill(-1);
+export const DELTAS = { Q: 1000, R: 0.5 };
+export function distributaries(grid, lakes, rt, Qy, sea) {
+  const n = grid.n, { nbrOff, nbr, dist } = grid, rcv = rt.rcv, z = lakes.z, D = DELTAS;
+  const rcv2 = new Int32Array(n).fill(-1), split = new Float32Array(n), mark = new Int32Array(n).fill(-1);
   let count = 0;
   for (let i = 0; i < n; i++) {
     const r1 = rcv[i];
-    if (r1 < 0 || sea[i] || lakes.regOf[i] >= 0 || (rt.ice && rt.ice[i]) || !(Qy[i] >= D.Q) || hops[i] > steps || end[i] < 0) continue;
-    if (zf[i] - level(end[i]) > D.Z) continue;
+    if (r1 < 0 || sea[i] || lakes.regOf[i] >= 0 || (rt.ice && rt.ice[i]) || !(Qy[i] >= D.Q)) continue;
     let s1 = 0;
-    for (let t = nbrOff[i]; t < nbrOff[i + 1]; t++) if (nbr[t] === r1) s1 = Math.max(1e-9, (zf[i] - zf[r1]) / dist[t]);
+    for (let t = nbrOff[i]; t < nbrOff[i + 1]; t++) if (nbr[t] === r1) s1 = Math.max(1e-9, (z[i] - z[r1]) / dist[t]);
     // The main course downstream, to its end.
     for (let x = r1; x >= 0 && mark[x] !== i; x = rcv[x]) mark[x] = i;
     let best = -1, bs = 0;
     for (let t = nbrOff[i]; t < nbrOff[i + 1]; t++) {
       const j = nbr[t];
       if (j === r1 || sea[j] || lakes.regOf[j] >= 0 || (rt.ice && rt.ice[j]) || mark[j] === i) continue;
-      const sj = (zf[i] - zf[j]) / dist[t];
+      const sj = (z[i] - z[j]) / dist[t];
       if (!(sj >= D.R * s1) || sj <= bs) continue;
-      // Its own course keeps apart from the main one's to its end.
+      // Its own course never meets the main one's (nor comes back through this cell) to its end.
       let x = j, apart = true;
-      for (let h = 0; x >= 0 && h < 4 * steps; h++, x = rcv[x]) if (mark[x] === i) { apart = false; break; }
+      for (let h = 0; x >= 0 && h <= n; h++, x = rcv[x]) if (mark[x] === i || x === i) { apart = false; break; }
       if (apart) { best = j; bs = sj; }
     }
     if (best < 0) continue;

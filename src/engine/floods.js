@@ -120,7 +120,7 @@ export function solveRivers(grid, land, lakes, climate, sea, seaLevel, floods, i
   // The deltas' and fans' distributaries, from the year's flow down the main courses.
   accumulatePass(R.rt, w, q);
   for (let i = 0; i < n; i++) q[i] *= toM3s;
-  distributaries(grid, lakes, R.rt, q, sea, seaLevel);
+  distributaries(grid, lakes, R.rt, q, sea);
   // The floods from the months' flow, and the rivers' own flow less what they evaporate.
   if (lakes.built && climate.runoffM) {
     R.Q12 = land.monthly(climate.runoffM, R.rt);
