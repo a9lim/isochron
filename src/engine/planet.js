@@ -43,7 +43,7 @@ import { Moon } from './tides.js';
 import { Volcanoes } from './volcanoes.js';
 import { Year, monthIndex } from './year.js';
 import { Ground } from './ground.js';
-import { Lakes, drainage, lakesKey } from './lakes.js';
+import { Lakes, drainage, distributaries, lakesKey } from './lakes.js';
 import { Floods } from './floods.js';
 import { Flexure } from './flexure.js';
 import { Regolith } from './regolith.js';
@@ -404,6 +404,10 @@ export class Planet {
     R.rt = drainage(this.grid, L, this.lakes, R.iceR);
     const A = L.areaKm, base = L.base, run = this.climate.runoff, w = R.w, toM3s = 1e6 / 3.156e7;   // km² · m a year → m³/s
     for (let i = 0; i < n; i++) w[i] = base[i] ? 0 : A[i] * run[i];
+    // The deltas' and fans' distributaries (src/engine/lakes.js), from the year's flow down the main courses.
+    accumulatePass(R.rt, w, R.q);
+    for (let i = 0; i < n; i++) R.q[i] *= toM3s;
+    distributaries(this.grid, this.lakes, R.rt, R.q, this.tec.sea, this.tec.seaLevel);
     // The floods from the months' flow (src/engine/floods.js), and the rivers' own flow less what they evaporate.
     if (this.lakes.built && this.climate.runoffM) {
       R.Q12 = L.monthly(this.climate.runoffM, R.rt);

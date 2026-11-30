@@ -159,23 +159,27 @@ export function descentCells(x, a, b) {
   }
 }
 
-/** Accumulate w down a drainage { order, count, rcv, pass }: out_i = w_i + Σ donors' out × their pass. */
-export function accumulatePass({ order, count, rcv, pass }, w, out) {
+/** Accumulate w down a drainage { order, count, rcv, pass, rcv2, split }: out_i = w_i + Σ donors' out × their pass (a distributary's `split` of it to its `rcv2`). */
+export function accumulatePass({ order, count, rcv, pass, rcv2, split }, w, out) {
   out.set(w);
   for (let k = count - 1; k >= 0; k--) {
     const i = order[k], r = rcv[i];
-    if (r >= 0) out[r] += out[i] * pass[i];
+    if (r < 0) continue;
+    const v = out[i] * pass[i], r2 = rcv2 ? rcv2[i] : -1;
+    if (r2 >= 0) { out[r] += v * (1 - split[i]); out[r2] += v * split[i]; } else out[r] += v;
   }
   return out;
 }
 
 /** accumulatePass where w holds draws (negative): each cell's flow clipped at none before it passes on, so a draw takes only what reaches it. */
-export function drawnPass({ order, count, rcv, pass }, w, out) {
+export function drawnPass({ order, count, rcv, pass, rcv2, split }, w, out) {
   out.set(w);
   for (let k = count - 1; k >= 0; k--) {
     const i = order[k], r = rcv[i];
     if (out[i] < 0) out[i] = 0;
-    if (r >= 0) out[r] += out[i] * pass[i];
+    if (r < 0) continue;
+    const v = out[i] * pass[i], r2 = rcv2 ? rcv2[i] : -1;
+    if (r2 >= 0) { out[r] += v * (1 - split[i]); out[r2] += v * split[i]; } else out[r] += v;
   }
   for (let i = 0; i < out.length; i++) if (out[i] < 0) out[i] = 0;
   return out;
@@ -329,7 +333,7 @@ export class Landscape {
     // canals: Planet.canals) taken evenly over the months from what reaches it, never past none, and one by
     // month (`draw12`, twelve a cell: the floods' evaporation, src/engine/floods.js) alike.
     const q = this.q12 || (this.q12 = new Float64Array(12 * n)), base = this.base, A = this.areaKm;
-    const { order, count, rcv } = rt || this.r, pass = rt ? rt.pass : null;
+    const { order, count, rcv } = rt || this.r, pass = rt ? rt.pass : null, rcv2 = rt ? rt.rcv2 : null, split = rt ? rt.split : null;
     for (let i = 0, o = 0; i < n; i++, o += 12) {
       if (base[i]) { for (let m = 0; m < 12; m++) q[o + m] = 0; continue; }
       const a = A[i], dr = draw && draw[i] > 0 ? draw[i] / toM3s : 0;
@@ -340,8 +344,9 @@ export class Landscape {
       const i = order[k], r = rcv[i], oi = 12 * i;
       if (drawn) for (let m = 0; m < 12; m++) if (q[oi + m] < 0) q[oi + m] = 0;
       if (r < 0) continue;
-      const p = pass ? pass[i] : 1, or = 12 * r;
+      const r2 = rcv2 ? rcv2[i] : -1, p = (pass ? pass[i] : 1) * (r2 >= 0 ? 1 - split[i] : 1), or = 12 * r;
       for (let m = 0; m < 12; m++) q[or + m] += q[oi + m] * p;
+      if (r2 >= 0) { const p2 = (pass ? pass[i] : 1) * split[i], o2 = 12 * r2; for (let m = 0; m < 12; m++) q[o2 + m] += q[oi + m] * p2; }
     }
     for (let i = 0, o = 0; i < n; i++, o += 12) if (!base[i]) for (let m = 0; m < 12; m++) out[o + m] = (drawn ? Math.max(0, q[o + m]) : q[o + m]) * toM3s;
     return out;
