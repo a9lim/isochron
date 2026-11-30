@@ -28,7 +28,7 @@
 // lakes carry their water over, and what they hold is off the sea's.
 import { buildGrid } from '../grid/icosphere.js';
 import { Tectonics, channel } from './plates.js';
-import { Landscape, accumulatePass, drawnPass } from './landscape.js';
+import { Landscape, drawnPass } from './landscape.js';
 import { Climate, CLIMATE } from './climate.js';
 import { Runaway } from './runaway.js';
 import { Ice } from './ice.js';
@@ -43,8 +43,8 @@ import { Moon } from './tides.js';
 import { Volcanoes } from './volcanoes.js';
 import { Year, monthIndex } from './year.js';
 import { Ground } from './ground.js';
-import { Lakes, drainage, distributaries, lakesKey } from './lakes.js';
-import { Floods } from './floods.js';
+import { Lakes, lakesKey } from './lakes.js';
+import { Floods, solveRivers } from './floods.js';
 import { Flexure } from './flexure.js';
 import { Regolith } from './regolith.js';
 import { CrustFlex, CRUSTFLEX } from './crustflex.js';
@@ -401,21 +401,8 @@ export class Planet {
     const R = this.riversNow || (this.riversNow = { ik: null, key: null, iceR: null, rt: null, w: new Float64Array(n), q: new Float64Array(n), Q: new Float32Array(n), Qn: new Float32Array(n) });
     if (R.key === key) return R;
     if (R.ik !== ik) { R.iceR = L.iceRoute(this.ice.H); R.ik = ik; }
-    R.rt = drainage(this.grid, L, this.lakes, R.iceR);
-    const A = L.areaKm, base = L.base, run = this.climate.runoff, w = R.w, toM3s = 1e6 / 3.156e7;   // km² · m a year → m³/s
-    for (let i = 0; i < n; i++) w[i] = base[i] ? 0 : A[i] * run[i];
-    // The deltas' and fans' distributaries (src/engine/lakes.js), from the year's flow down the main courses.
-    accumulatePass(R.rt, w, R.q);
-    for (let i = 0; i < n; i++) R.q[i] *= toM3s;
-    distributaries(this.grid, this.lakes, R.rt, R.q, this.tec.sea, this.tec.seaLevel);
-    // The floods from the months' flow (src/engine/floods.js), and the rivers' own flow less what they evaporate.
-    if (this.lakes.built && this.climate.runoffM) {
-      R.Q12 = L.monthly(this.climate.runoffM, R.rt);
-      const lq = this.floods.solve(R.rt, R.Q12, this.lakes, this.tec.sea, this.climate, this.ice.H).lossQ;
-      for (let i = 0; i < n; i++) if (lq[i] > 0) w[i] -= lq[i] / toM3s;
-      drawnPass(R.rt, w, R.q);
-    } else accumulatePass(R.rt, w, R.q);
-    for (let i = 0; i < n; i++) R.Qn[i] = base[i] ? 0 : R.q[i] * toM3s;
+    solveRivers(this.grid, L, this.lakes, this.climate, this.tec.sea, this.tec.seaLevel, this.floods, R.iceR, this.ice.H, R);
+    const base = L.base, w = R.w, toM3s = 1e6 / 3.156e7;
     const d = this.canals;
     if (d) {
       for (let i = 0; i < n; i++) if (d[i] > 0) w[i] -= d[i] / toM3s;

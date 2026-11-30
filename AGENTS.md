@@ -27,7 +27,7 @@ Other tools document their arguments in their headers. `window.__isochron` expos
 earth/              today's Earth on the level-7 grid, and its mantle's slabs (made by tools/earth/)
 boot.js             the page's first module: seed, level, the engine's thread started at once
 main.js             the page: clock, snapshots, views, scenarios, captions, figures, input, the loop
-src/grid/           the geodesic grid, its operators, transfers, multigrid
+src/grid/           the geodesic grid, its operators, transfers, multigrid, the coast across scales
 src/engine/         the model, no DOM, a file per layer; planet.js steps them; worker.js, people-worker.js;
                     pool.js runs per-cell loops on threads (kernels.js registers them)
 src/gpu/            device.js, hierarchy.js, each layer's GPU path

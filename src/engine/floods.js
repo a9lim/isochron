@@ -25,6 +25,8 @@
 // Lengths in km (the lakes' heights), areas km², discharge m³/s, the months' water mm.
 
 import { monthIndex } from './year.js';
+import { drainage, distributaries } from './lakes.js';
+import { accumulatePass, drawnPass } from './landscape.js';
 
 export const FLOODS = {
   F: 0.4,             // the stage's exponent in discharge (at-a-station depth, from memory)
@@ -103,4 +105,29 @@ export class Floods {
     for (let i = 0; i < this.n; i++) out[i] = this.shareM[12 * i + m];
     return out;
   }
+}
+
+/**
+ * The rivers as Planet.rivers solves them, for anything that runs the climate without a Planet (the tools'
+ * harnesses): the lakes' drainage with its distributaries, the months' flow, the floods, and the year's own flow
+ * less what they evaporate (`Qn`, m³/s). `R` keeps the arrays between calls.
+ */
+export function solveRivers(grid, land, lakes, climate, sea, seaLevel, floods, iceR = null, iceH = null, R = {}) {
+  const n = grid.n, A = land.areaKm, base = land.base, run = climate.runoff, toM3s = 1e6 / 3.156e7;   // km² · m a year → m³/s
+  const w = R.w || (R.w = new Float64Array(n)), q = R.q || (R.q = new Float64Array(n)), Qn = R.Qn || (R.Qn = new Float32Array(n));
+  R.rt = drainage(grid, land, lakes, iceR);
+  for (let i = 0; i < n; i++) w[i] = base[i] ? 0 : A[i] * run[i];
+  // The deltas' and fans' distributaries, from the year's flow down the main courses.
+  accumulatePass(R.rt, w, q);
+  for (let i = 0; i < n; i++) q[i] *= toM3s;
+  distributaries(grid, lakes, R.rt, q, sea, seaLevel);
+  // The floods from the months' flow, and the rivers' own flow less what they evaporate.
+  if (lakes.built && climate.runoffM) {
+    R.Q12 = land.monthly(climate.runoffM, R.rt);
+    const lq = floods.solve(R.rt, R.Q12, lakes, sea, climate, iceH).lossQ;
+    for (let i = 0; i < n; i++) if (lq[i] > 0) w[i] -= lq[i] / toM3s;
+    drawnPass(R.rt, w, q);
+  } else accumulatePass(R.rt, w, q);
+  for (let i = 0; i < n; i++) Qn[i] = base[i] ? 0 : q[i] * toM3s;
+  return R;
 }

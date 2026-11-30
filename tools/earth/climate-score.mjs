@@ -1,5 +1,5 @@
 // Today's Earth's climate against Earth's (tools/earth/obs.py's observations on the grid): the climate
-// as tools/climate-check.mjs runs it (the cover, the lakes, the regolith, the gyres, the year's
+// as tools/climate-check.mjs runs it (the cover, the lakes and the rivers' floods, the regolith, the gyres, the year's
 // spread; the ice sheets held), settled, then scored over land by region (January, July and the
 // year's temperature, the year's rain, the Köppen groups), the sea's surface and its ice by latitude,
 // and the Köppen classes (the observations classified with the sim's own thresholds, hard, as the
@@ -17,6 +17,7 @@ import { Landscape } from '../../src/engine/landscape.js';
 import { Climate, CLIMATE } from '../../src/engine/climate.js';
 import { Year } from '../../src/engine/year.js';
 import { Lakes } from '../../src/engine/lakes.js';
+import { Floods, solveRivers } from '../../src/engine/floods.js';
 import { Regolith } from '../../src/engine/regolith.js';
 import { Vegetation, VEG } from '../../src/engine/vegetation.js';
 import { coverClimate } from '../../src/engine/life.js';
@@ -52,11 +53,13 @@ clim.ice = new Ice(tec, clim); earthIce({ tec, ice: clim.ice, grid: g }, earth);
 clim.ocean = new Ocean(clim, clim.coarse);
 clim.year = new Year(clim);
 const lakes = new Lakes(g); clim.lakes = lakes; lakes.reroute(tec.elev, tec.sea, null, null, channel(tec, new Float64Array(g.n)));
+const floods = clim.floods = new Floods(g), rivers = {};   // the rivers' floods, open water to the climate as on the planet
 const reg = new Regolith(tec, land, clim); land.preview(); reg.init();
 const veg = new Vegetation(g.n, g.area);
 const t0 = performance.now();
 for (let k = 1; k <= +(process.env.MAX || 40); k++) {
   clim.solve(1); reg.update(0); lakes.equilibrium(clim.runoff, clim.peAnn, 1);
+  solveRivers(g, land, lakes, clim, tec.sea, tec.seaLevel, floods, null, null, rivers);
   coverClimate(veg, clim, CLIMATE.CO2); veg.equilibrate(); clim.cover = { ft: veg.ft, fg: veg.fg };
   if (clim.stats.settled) break;
 }

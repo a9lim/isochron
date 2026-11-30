@@ -16,6 +16,7 @@ import { Ice } from '../src/engine/ice.js';
 import { Climate, CLIMATE, ZONES, NZ } from '../src/engine/climate.js';
 import { Year } from '../src/engine/year.js';
 import { Lakes } from '../src/engine/lakes.js';
+import { Floods, solveRivers } from '../src/engine/floods.js';
 import { Regolith } from '../src/engine/regolith.js';
 import { Vegetation } from '../src/engine/vegetation.js';
 import { coverClimate } from '../src/engine/life.js';
@@ -35,6 +36,8 @@ if (!process.env.FIXED) clim.year = new Year(clim);
 // The lakes at their balance after each cycle, as at a fast dial (NOLAKES=1: none).
 const lakes = process.env.NOLAKES ? null : new Lakes(g);
 if (lakes) { clim.lakes = lakes; lakes.reroute(tec.elev, tec.sea, null, null, channel(tec, new Float64Array(g.n))); }
+// The rivers' floods with them (src/engine/floods.js), open water to the climate as on the planet.
+const floods = lakes ? (clim.floods = new Floods(g)) : null, rivers = {};
 // The regolith sets the soil's capacity (NOREG=1: the fixed capacity, as before phase 7); its
 // opening layer sits at its balance with the climate until the climate has settled.
 const reg = process.env.NOREG ? null : new Regolith(tec, land, clim);
@@ -44,7 +47,7 @@ const veg = process.env.NOVEG ? null : new Vegetation(g.n, g.area);
 const cycle = () => {
   clim.solve(1);
   if (reg) reg.update(0);
-  if (lakes) lakes.equilibrium(clim.runoff, clim.peAnn, 1);
+  if (lakes) { lakes.equilibrium(clim.runoff, clim.peAnn, 1); solveRivers(g, land, lakes, clim, tec.sea, tec.seaLevel, floods, null, null, rivers); }
   if (veg) { coverClimate(veg, clim, CLIMATE.CO2); veg.equilibrate(); clim.cover = { ft: veg.ft, fg: veg.fg }; }
 };
 const seaIce = () => {
