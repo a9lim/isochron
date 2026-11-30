@@ -295,8 +295,8 @@ test("game: logistic under the hunt, exact; held at 1 − h/R where it knew homi
 
 test('fishers live by lakes and rivers: a lakeshore, a floodplain and a coast of one productivity feed alike, a dry plain none', () => {
   // No sea: a lakeshore whose lake exports PS_REF (productivity one) and a river of productivity one (F_RIV ×
-  // its floodplain share, its floods' at their most, × Q/(Q + Q_RIVER)) feed B_SEA/2 a km², as a coast on a median
-  // sea does; the dry plain beside them nothing.
+  // its floodplain share, here its floods' reach past its valley floor, × Q/(Q + Q_RIVER)) feed B_SEA/2 a km², as a
+  // coast on a median sea does; the dry plain beside them nothing.
   const f = uniformPlanet(3);
   f.lakeEx = new Float32Array(f.n); f.flood = new Float32Array(f.n);
   const p0 = new People(f, quiet), lakeC = 5, rivC = 40, dryC = 80, i = c => p0.cells[c];
@@ -304,8 +304,13 @@ test('fishers live by lakes and rivers: a lakeshore, a floodplain and a coast of
   f.lakeEx[i(lakeC)] = PEOPLE.PS_REF;
   f.discharge[i(rivC)] = Q; f.flood[i(rivC)] = share;
   const p = new People(f, quiet), H = p.H;
+  assert.ok(PEOPLE.W_FP * Math.sqrt(Q / p.H.area[rivC]) < share, 'the floods reach past the valley floor (the test is too easy otherwise)');
   for (const c of [lakeC, rivC]) assert.ok(Math.abs(H.bS[c] / (PEOPLE.B_SEA / 2) - 1) < 1e-6, `cell ${c}: the water's ${H.bS[c]} against ${PEOPLE.B_SEA / 2}`);
   assert.equal(H.bS[dryC], 0);
+  // Without its floods the river keeps its valley floor.
+  f.flood[i(rivC)] = 0;
+  const v = new People(f, quiet).H.bS[rivC];
+  assert.ok(v > 0 && v < H.bS[rivC], `the valley floor alone feeds ${v}, less than with the floods`);
 });
 
 test('the check names where a number stops being finite (the page reports the first: src/engine/people-worker.js)', () => {

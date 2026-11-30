@@ -157,35 +157,44 @@ function riverW(river, k, month) {
 const riverBucket = w => { const b = Math.floor(Math.log10(Math.max(1, w / RIVER_MIN)) * 2.2); return b > 0 ? Math.min(RIVER_BUCKETS - 1, b) : 0; };   // a width that isn't a number the thinnest
 
 /**
- * The drawn lakes' field (km, signed: water above zero; src/render/surface.js, lakeFields) at
- * each point of each river (`river.wet`), interpolated linearly over the grid's triangles as the
- * globe's shader interpolates it, so a river is cut where the drawn shore crosses it: rivers are
- * traced on cells and the shore is a smoothed field, and the two needn't agree (a river ran on
- * past the shore, or a stretch of one lay within the lake). Recomputed when rivers or lakes change.
+ * The drawn water's field (signed: water above zero; src/render/surface.js, lakeFields: the lakes and the month's
+ * floods) at each point of each river (`river.wet`), interpolated linearly over the grid's triangles as the globe's
+ * shader interpolates it, and the field the globe eases in from (`from`: what it drew when this one came, at
+ * `river.wet0`): the water is drawn over the rivers, so a river is cut where the drawn shore crosses it as the
+ * shore moves (`drawRivers`' `mix`, the globe's own ease). Rivers are traced on cells and the shore is a smoothed
+ * field, and the two needn't agree. Recomputed when rivers or the water change.
  */
-export function lakeAlong(grid, rivers, draw) {
+export function lakeAlong(grid, rivers, draw, from = null) {
   const pos = grid.pos, off = grid.nbrOff, nbr = grid.nbr;
   const det = (ax, ay, az, bx, by, bz, cx, cy, cz) => ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
   for (const river of rivers) {
     const P = river.P, m = P.length / 3, wet = river.wet && river.wet.length === m ? river.wet : (river.wet = new Float32Array(m));
+    const wet0 = from ? (river.wet0 && river.wet0.length === m ? river.wet0 : (river.wet0 = new Float32Array(m))) : (river.wet0 = null);
     let g = -1;
     for (let k = 0; k < m; k++) {
       const x = P[3 * k], y = P[3 * k + 1], z = P[3 * k + 2];
       const i = g = nearest(grid, x, y, z, g), ax = pos[3 * i], ay = pos[3 * i + 1], az = pos[3 * i + 2];
-      let best = -Infinity, val = draw[i];
+      let best = -Infinity, val = draw[i], val0 = from ? from[i] : 0;
       for (let e = off[i], end = off[i + 1]; e < end; e++) {
         const j = nbr[e], l = nbr[e + 1 < end ? e + 1 : off[i]];
         const bx = pos[3 * j], by = pos[3 * j + 1], bz = pos[3 * j + 2], cx = pos[3 * l], cy = pos[3 * l + 1], cz = pos[3 * l + 2];
         const wa = det(x, y, z, bx, by, bz, cx, cy, cz), wb = det(ax, ay, az, x, y, z, cx, cy, cz), wc = det(ax, ay, az, bx, by, bz, x, y, z), s = wa + wb + wc;
         if (!(Math.abs(s) > 0)) continue;
         const lo = Math.min(wa, wb, wc) / s;
-        if (lo > best) { best = lo; val = (wa * draw[i] + wb * draw[j] + wc * draw[l]) / s; }
+        if (lo > best) {
+          best = lo; val = (wa * draw[i] + wb * draw[j] + wc * draw[l]) / s;
+          if (from) val0 = (wa * from[i] + wb * from[j] + wc * from[l]) / s;
+        }
         if (lo >= 0) break;
       }
       wet[k] = val;
+      if (wet0) wet0[k] = val0;
     }
   }
 }
+
+/** The drawn water's field at point k of a river, this frame: eased from `wet0` to `wet` by the globe's `mix`. */
+const wetAt = (river, k, mix) => (river.wet0 && mix < 1 ? river.wet0[k] + (river.wet[k] - river.wet0[k]) * mix : river.wet[k]);
 
 /** The dry part of a segment whose ends lie at a and b in the lakes' field: [from, to] as fractions along it, or null. */
 function dryPart(a, b) {
@@ -195,7 +204,7 @@ function dryPart(a, b) {
   return a > 0 ? [t, 1] : [0, t];
 }
 
-function drawRivers(ctx, cx, cy, r, camera, rivers, color, alpha, month = null) {
+function drawRivers(ctx, cx, cy, r, camera, rivers, color, alpha, month = null, mix = 1) {
   const lw = Math.sqrt(symbolScale(r));
   const paths = Array.from({ length: RIVER_BUCKETS }, () => new Path2D()), dry = new Path2D();
   const v = [0, 0, 0];
@@ -208,7 +217,7 @@ function drawRivers(ctx, cx, cy, r, camera, rivers, color, alpha, month = null) 
     for (let k = 0; k < W.length; k++) {
       camera.view(P[3 * k], P[3 * k + 1], P[3 * k + 2], v);
       const x = cx + v[0] * r, y = cy - v[1] * r, vis = v[2] > 0.02;
-      const cut = vis && pv ? (river.wet ? dryPart(river.wet[k - 1], river.wet[k]) : [0, 1]) : null;
+      const cut = vis && pv ? (river.wet ? dryPart(wetAt(river, k - 1, mix), wetAt(river, k, mix)) : [0, 1]) : null;
       if (cut) {
         const w = riverW(river, k, month), x0 = px + cut[0] * (x - px), y0 = py + cut[0] * (y - py), x1 = px + cut[1] * (x - px), y1 = py + cut[1] * (y - py);
         if (month ? isDry(river, k, w) : w < (river.minW || RIVER_MIN) * 0.999) { if (month) { dry.moveTo(x0, y0); dry.lineTo(x1, y1); } }
@@ -248,7 +257,7 @@ function drawRivers(ctx, cx, cy, r, camera, rivers, color, alpha, month = null) 
       camera.view(P[3 * k], P[3 * k + 1], P[3 * k + 2], v);
       const x = cx + v[0] * r, y = cy - v[1] * r, vis = v[2] > 0.02;
       const a = k > 0 ? Math.round(32 * Math.max(A[k - 1], A[k])) / 32 : 0;
-      const cut = vis && pv && a > 0 ? (river.wet ? dryPart(river.wet[k - 1], river.wet[k]) : [0, 1]) : null;
+      const cut = vis && pv && a > 0 ? (river.wet ? dryPart(wetAt(river, k - 1, mix), wetAt(river, k, mix)) : [0, 1]) : null;
       if (cut) {
         const w = riverW(river, k, month), dryNow = month ? isDry(river, k, w) : w < (river.minW || RIVER_MIN) * 0.999;
         if (!dryNow || month) {
@@ -374,7 +383,7 @@ export function drawOverlay(ctx, w, h, dpr, camera, layers, palette) {
   // Surface and the People maps, paler toward the paper on the Zones' mosaic and on the charts.
   if (layers.rivers) {
     const ink = layers.air || weather || tides ? mixHex(palette.ocean, palette.canvas, 0.6) : climate ? mixHex(palette.ocean, palette.canvas, 0.35) : palette.ocean;
-    drawRivers(ctx, cx, cy, r, camera, layers.rivers, ink, 1, layers.riverMonth);
+    drawRivers(ctx, cx, cy, r, camera, layers.rivers, ink, 1, layers.riverMonth, layers.lakeMix ?? 1);
   }
   if (folk && layers.routes) drawRoutes(ctx, cx, cy, r, camera, layers.routes, palette.text);
   if (folk && layers.capitals) drawCapitals(ctx, cx, cy, r, camera, layers.capitals, palette.text);

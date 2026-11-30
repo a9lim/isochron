@@ -292,15 +292,16 @@ async function sendSurface(fromStep, steps = 0, ms = 0) {
 const riversKey = () => `${P.land.steps}:${P.climate.version}:${lakesKey(P.lakes)}:${P.canalsV || 0}`;
 
 // The lakes as drawn: their depth from their water, and the salt flats; with the rivers' floods, this month's
-// where the lakes step by the month (src/engine/floods.js), else the year's. Rivers stop only at the lakes' stable
-// water (`stable`: their year's, without the floods), so they run through the seasons' water as it comes and goes.
+// where the lakes step by the month (src/engine/floods.js), else the year's, drawn over the rivers (the page cuts
+// them as it eases the water in: overlay.js, lakeAlong). The rivers are traced to the lakes' stable water (their
+// year's, without the floods), so a flood hides a river rather than ending it.
 let lakesDraw = null;
 function sendLakes() {
   lastLakes = performance.now(); lakesSent = P.lakesVersion;
   const fl = P.floods.version ? P.floods.month(P.lakesSeasonal ? P.years : null) : null;
   const f = lakeFields(P.grid, P.tec, P.lakes, P.ice.H, fl);
-  const stable = lakesDraw = lakeFields(P.grid, P.tec, P.lakes, P.ice.H, null, P.lakes.wetY).draw;   // kept: the traced rivers end there
-  post({ type: 'lakes', draw: f.draw, salt: f.salt, tint: f.tint, stable: Float32Array.from(stable) }, [f.draw.buffer, f.salt.buffer, f.tint.buffer]);
+  lakesDraw = lakeFields(P.grid, P.tec, P.lakes, P.ice.H, null, P.lakes.wetY).draw;   // kept: the traced rivers end there
+  post({ type: 'lakes', draw: f.draw, salt: f.salt, tint: f.tint }, [f.draw.buffer, f.salt.buffer, f.tint.buffer]);
 }
 
 // The plants' cover as the Relief view draws it: eight colour weights a cell.

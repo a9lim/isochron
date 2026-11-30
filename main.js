@@ -246,8 +246,8 @@ function show(m, mode) {
     riversFading = riversGone.length > 0 || rivers.some(r => r.fa0);
     for (const r of rivers) capOf(r);
     for (const r of riversGone) capOf(r);
-    // Cut where the drawn lakes' shores cross them (overlay.js, lakeAlong).
-    if (lakesDrawn) lakeAlong(grid, rivers.concat(riversGone), lakesDrawn.stable || lakesDrawn.draw);
+    // Cut where the drawn water's shores cross them, as the globe eases it (overlay.js, lakeAlong).
+    if (lakesDrawn) lakeAlong(grid, rivers.concat(riversGone), lakesDrawn.draw, globe ? globe.lakeFrom() : null);
   }
   if (globe) uploadSurface(m, mode);
   void old;
@@ -335,7 +335,7 @@ let lakesDrawn = null;
 function onLakes(m) {
   lakesDrawn = m;
   if (globe) globe.setLakes(m.draw, m.salt, m.tint);
-  if (rivers) lakeAlong(grid, rivers.concat(riversGone), m.stable || m.draw);   // the lakes' stable water (src/engine/worker.js, sendLakes)
+  if (rivers) lakeAlong(grid, rivers.concat(riversGone), m.draw, globe ? globe.lakeFrom() : null);   // the water drawn over the rivers, eased as the globe eases it
   drawDirty = true;
 }
 // The plants' cover as the Relief view draws it (src/engine/life.js), and the land's and the sea's carbon.
@@ -1303,7 +1303,7 @@ function tick(now) {
     globe.draw(camera, tShow, pal, { view, wx: wxMode, cl: clMode, pm: pmMode, blend: phi, tides: sf.tides, veil: yf.veil, sulf: yf.coal, steam: runaway ? 0.8 * (1 - Math.exp(-runaway.steam / 30)) : 0, fronts: people.zf, marks: people.marks, sun: sf.day });
     gpuTime(globe.device);
     lap('globe');
-    drawOverlay(octx, cssW, cssH, dpr, camera, { boundaries: lines, rivers: rivers && riversGone.length ? rivers.concat(riversGone) : rivers, plumes, view, chart: view === 'weather' && chart && wx ? chartFrame(chart, chartGone, Math.min(1, (performance.now() - chartArrive) / chartSpan), wx.t) : null, chartFade: wxLive, wxNow: null, sky: sf.sky, riverMonth: riverMonth(), eruptions: yf.marks, air: airFrame() || currentsFrame(), routes: view === 'people' && pmMode === 'knowledge' ? people.routes : null, capitals: view === 'people' && pmMode === 'states' ? people.capitals : null }, pal);
+    drawOverlay(octx, cssW, cssH, dpr, camera, { boundaries: lines, rivers: rivers && riversGone.length ? rivers.concat(riversGone) : rivers, plumes, view, chart: view === 'weather' && chart && wx ? chartFrame(chart, chartGone, Math.min(1, (performance.now() - chartArrive) / chartSpan), wx.t) : null, chartFade: wxLive, wxNow: null, sky: sf.sky, riverMonth: riverMonth(), lakeMix: globe ? globe.lakeMix : 1, eruptions: yf.marks, air: airFrame() || currentsFrame(), routes: view === 'people' && pmMode === 'knowledge' ? people.routes : null, capitals: view === 'people' && pmMode === 'states' ? people.capitals : null }, pal);
     if (phi >= 1 && !globe.lakesEasing && !riversFading) drawDirty = false;
     lap('overlay');
   }

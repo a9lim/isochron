@@ -1146,6 +1146,9 @@ export async function createGlobe(canvas, mesh, coarse, device) {
       device.queue.writeBuffer(tideS, 0, a); refine(tideS, tideBuf, 3);
     },
     get lakesEasing() { return performance.now() - lakeAt < LAKE_EASE; },
+    /** How far the lakes' field has eased from what was drawn when it came (0–1), and that field per cell (`lakeFrom`): the overlay cuts rivers by the same ease. */
+    get lakeMix() { return lakeMix(); },
+    lakeFrom(out = new Float32Array(n)) { for (let i = 0; i < n; i++) out[i] = tideLake[12 * i + 4]; return out; },
     /** Per cell: the plants' cover as eight colour weights (src/engine/vegetation.js, COLOURS; zero off its land). */
     setCover(w) { device.queue.writeBuffer(coverS, 0, w); refine(coverS, coverBuf, 2); },
     /** Per cell of the people's grid `pg`, eight values (People.drawn): people per km², the shares of farms, cities and factories; of datacenters and solar farms, robots at work per km², reached. */
