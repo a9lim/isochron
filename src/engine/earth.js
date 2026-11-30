@@ -18,6 +18,7 @@ import { stream } from '../rng.js';
 import { makeNoise } from '../noise.js';
 import { buildGrid } from '../grid/icosphere.js';
 import { makeTransfer, restrict } from '../grid/transfer.js';
+import { coarsen } from '../grid/coast.js';
 import { H_OCEANIC, RHO_MANTLE, RHO_OCEANIC, RHO_CONTINENTAL, FREEBOARD, elevation, subsidence, seaMask, SEA } from './crust.js';
 import { PARAMS, seaChannel } from './plates.js';
 import { framesFromWorld, hangSlabs } from './genesis.js';
@@ -59,7 +60,8 @@ export function parseEarth(meta, buf) {
 export async function loadEarth() {
   const json = new URL('../../earth/earth.json', import.meta.url), sj = new URL('../../earth/slabs.json', import.meta.url);
   const bin = new URL('../../earth/earth-7.bin.gz', import.meta.url), gj = new URL('../../earth/geology.json', import.meta.url), gb = new URL('../../earth/geology-7.bin.gz', import.meta.url);
-  let d, sm, sb, geo;
+  const cb = new URL('../../earth/coast-7.bin.gz', import.meta.url);
+  let d, sm, sb, geo, coast;
   if (json.protocol === 'file:') {
     const { readFileSync } = await import('node:fs'), { gunzipSync } = await import('node:zlib');
     const read = u => { const b = gunzipSync(readFileSync(u)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -68,6 +70,7 @@ export async function loadEarth() {
     geo = parseEarth(JSON.parse(readFileSync(gj, 'utf8')), read(gb));
     sm = JSON.parse(readFileSync(sj, 'utf8'));
     sb = read(new URL(`../../earth/${sm.file}`, import.meta.url));
+    coast = read(cb);
   } else {
     // Inflated here unless a server already did (it sent them with Content-Encoding: gzip): gzip's magic first.
     const inflate = async r => {
@@ -76,17 +79,19 @@ export async function loadEarth() {
       return u[0] === 0x1f && u[1] === 0x8b ? new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : b;
     };
     const slabs = fetch(sj).then(r => r.json());
-    const [meta, buf, s, sbuf, gm, gbuf] = await Promise.all([fetch(json).then(r => r.json()), fetch(bin).then(inflate), slabs,
-      slabs.then(m => fetch(new URL(`../../earth/${m.file}`, import.meta.url))).then(inflate), fetch(gj).then(r => r.json()), fetch(gb).then(inflate)]);
+    const [meta, buf, s, sbuf, gm, gbuf, cbuf] = await Promise.all([fetch(json).then(r => r.json()), fetch(bin).then(inflate), slabs,
+      slabs.then(m => fetch(new URL(`../../earth/${m.file}`, import.meta.url))).then(inflate), fetch(gj).then(r => r.json()), fetch(gb).then(inflate), fetch(cb).then(inflate)]);
     d = parseEarth(meta, buf);
     geo = parseEarth(gm, gbuf);
-    sm = s; sb = sbuf;
+    sm = s; sb = sbuf; coast = cbuf;
   }
   if (d.level !== 7 || geo.level !== 7) throw new Error(`earth: the data is level ${d.level}, its geology ${geo.level}`);
   // Its geology the people read (tools/earth/geology.py): the continents' crust ages (Myr) and the coal-bearing share (/255).
   d.cage = geo.cage; d.coal = geo.coal;
   // The slabs Müller et al. 2019's trenches sent down over the last 200 Myr (tools/earth/slabs.py): the mantle's graveyard.
   d.slabs = { bins: sm.bins, bin: sm.bin, level: sm.level, area: new Float32Array(sb) };
+  // Its coast below the grid's scale (tools/earth/coast.py): each side's sea and land pieces (src/grid/coast.js).
+  d.coast = new Uint8Array(coast);
   return d;
 }
 
@@ -114,9 +119,10 @@ function fieldsOn(d, g) {
     reach[i] = d.reach && d.reach[i] !== 32767 ? d.reach[i] / 1000 : Infinity;
   }
   const cage = Float64Array.from(d.cage), cdat = Float64Array.from(d.cage, a => (a > 0 ? 1 : 0)), coal = Float64Array.from(d.coal, c => c / 255);
-  const n = g.n, out = { bed, ice, ocean: oc, age: new Float64Array(nf), plate: d.plate.slice(0, n), low, reach, cage, coal };
+  const n = g.n, out = { bed, ice, ocean: oc, age: new Float64Array(nf), plate: d.plate.slice(0, n), low, reach, cage, coal, coast: d.coast };
   if (g.level < d.level) {
     const T = makeTransfer(buildGrid(d.level), g), r = a => restrict(T, a, new Float64Array(n));
+    out.coast = coarsen(T, d.coast);
     out.bed = r(bed); out.ice = r(ice); out.ocean = r(oc); out.low = lowest(T, low); out.reach = lowest(T, reach); out.coal = r(coal);
     const ra0 = r(cage), rc = r(cdat); out.cage = Float64Array.from(ra0, (v, i) => (rc[i] > 1e-6 ? v / rc[i] : 0));   // the dated share's mean
     const ra = r(oa);
@@ -332,6 +338,7 @@ export function earthGenesis(tec, seed, d) {
   tec.counters.opened = o0; tec.counters.closed = c0;
   tec.t0 = tec.t;
   tec.coalShare = Float32Array.from(f.coal);   // the coal-bearing share the people's coal reads (peoplelink.js), today's Earth's alone
+  tec.coast = f.coast;   // its coast below the grid's scale (src/grid/coast.js), which the people's grids keep (peoplelink.js)
   f.target = target;
   return f;
 }

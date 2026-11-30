@@ -281,7 +281,7 @@ async function sendSurface(fromStep, steps = 0, ms = 0) {
   if (rk !== riversSteps) {
     // The planet's rivers (Planet.rivers: over the ice's surface where there are sheets).
     const rt = riversRt = P.rivers().rt;
-    riversQ12 = land.monthly(P.climate.runoffM, rt, P.canals);
+    riversQ12 = land.monthly(P.climate.runoffM, rt, P.canals, P.floods.version ? P.floods.lossM : null);
     m.rivers = traceRivers(grid, land, f.coast, riversQ12, RIVER_MIN, rt, lakesDraw); riversSteps = rk;
     m.riversId = ++riversId; riversCells = m.rivers.map(r => r.cells);
   }
@@ -291,12 +291,14 @@ async function sendSurface(fromStep, steps = 0, ms = 0) {
 /** What the rivers were traced on: the landscape's steps, the climate's cycle, the lakes, the people's canals. */
 const riversKey = () => `${P.land.steps}:${P.climate.version}:${lakesKey(P.lakes)}:${P.canalsV || 0}`;
 
-// The lakes as drawn: their depth from their water, and the salt flats.
+// The lakes as drawn: their depth from their water, and the salt flats; with the rivers' floods, this month's
+// where the lakes step by the month (src/engine/floods.js), else the year's.
 let lakesDraw = null;
 function sendLakes() {
   lastLakes = performance.now(); lakesSent = P.lakesVersion;
-  const f = lakeFields(P.grid, P.tec, P.lakes, P.ice.H);
-  lakesDraw = Float32Array.from(f.draw);      // kept: rivers run to the lakes the page draws
+  const fl = P.floods.version ? P.floods.month(P.lakesSeasonal ? P.years : null) : null;
+  const f = lakeFields(P.grid, P.tec, P.lakes, P.ice.H, fl);
+  lakesDraw = fl ? lakeFields(P.grid, P.tec, P.lakes, P.ice.H).draw : Float32Array.from(f.draw);   // kept: rivers run to the lakes the page draws (not through their floods)
   post({ type: 'lakes', draw: f.draw, salt: f.salt, tint: f.tint }, [f.draw.buffer, f.salt.buffer, f.tint.buffer]);
 }
 
@@ -347,8 +349,11 @@ function riverAnomaly() {
       w[i] = land.areaKm[i] * ro * Math.exp(e * s * Z[i] - 0.5 * e * e * s * s);
     }
   }
-  const dr = P.canals;   // the people's canals, as the year's drawn rivers have them (Landscape.monthly)
-  if (dr) { for (let i = 0; i < n; i++) if (dr[i] > 0) w[i] -= dr[i] / toM3s; drawnPass(rt, w, q); } else accumulatePass(rt, w, q);
+  // The people's canals and the month's floods' evaporation, as the year's drawn rivers have them (Landscape.monthly).
+  const dr = P.canals, fl = P.floods.version ? P.floods.lossM : null;
+  if (dr) for (let i = 0; i < n; i++) if (dr[i] > 0) w[i] -= dr[i] / toM3s;
+  if (fl) for (let i = 0; i < n; i++) if (fl[12 * i + month] > 0) w[i] -= fl[12 * i + month] / toM3s;
+  if (dr || fl) drawnPass(rt, w, q); else accumulatePass(rt, w, q);
   let len = 0;
   for (const cs of riversCells) len += cs.length;
   const out = new Float32Array(len);

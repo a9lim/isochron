@@ -860,6 +860,8 @@ export class Climate {
     for (let i = 0; i < n; i++) cap[i] = this.landMask[i] && !(H && H[i] > 1) ? (reg ? reg.capacity(i) : SOIL.SMAX) : 0;
     this.soil.setCapacity(cap);
     if (this.lakes) this.lakeWet.set(this.lakes.wetY); else this.lakeWet.fill(0);   // the year's (src/engine/lakes.js): a climatology, not this month's
+    // … and the rivers' floods' year (src/engine/floods.js), open water too.
+    if (this.floods && this.floods.version) { const fy = this.floods.shareY, lw = this.lakeWet; for (let i = 0; i < n; i++) if (fy[i] > 0) lw[i] = Math.min(1, lw[i] + fy[i]); }
     // The lakes' heat: a lake's share holds its water's down to LAKE_MIX (its depth over the wet part:
     // `depth` is the cell's mean), over the land's (`heatCapacity`).
     {

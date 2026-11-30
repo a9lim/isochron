@@ -37,6 +37,7 @@ import { restrict, prolong } from '../grid/transfer.js';
 import { Dust, NP } from './dust.js';
 import { LIFE } from './life.js';
 import { shared } from './shared.js';
+import { maskLabels, coarsen, keepCoast } from '../grid/coast.js';
 
 // Coal's sulfate as a haze carried by the climate's winds (src/engine/dust.js's balance, one bin,
 // solved on level 5): lifted where industry's workers are, washed out by rain and settled, so its
@@ -46,7 +47,7 @@ import { shared } from './shared.js';
 export const SULF = { LEVEL: 5, H: 2000, VD: 0.002, SCAV: 0.07, MEE: 8 };
 
 /** The fields the people read, and how many values a cell each. */
-export const FIELDS = { elev: 1, ice: 1, T12: 12, P12: 12, ft: 1, fg: 1, npp: 1, zones: NZ, runoff: 1, discharge: 1, lake: 1, perma: 1, sigT: 1, sigTy: 1, sigP: 1, sea: 1, lakeEx: 1, reg: 1, p0: 1, ero: 1, arc: 1, phi: 1, age: 1, coal: 1, wind: 18, cur: 3, seaIce: 1, rh: 1, aq: 1, aqR: 1, dep: 1, down: 1 };
+export const FIELDS = { elev: 1, ice: 1, T12: 12, P12: 12, ft: 1, fg: 1, npp: 1, zones: NZ, runoff: 1, discharge: 1, lake: 1, perma: 1, sigT: 1, sigTy: 1, sigP: 1, sea: 1, lakeEx: 1, reg: 1, p0: 1, ero: 1, arc: 1, phi: 1, age: 1, coal: 1, wind: 18, cur: 3, seaIce: 1, rh: 1, aq: 1, aqR: 1, dep: 1, down: 1, coast: 6, flood: 1 };
 /** km: how far behind its trench an arc's volcanism and ores stand, as the people read them (`fieldsOf`). */
 export const ARC_REACH = 200;
 /** A lake's shore: its cells wet past this share of their area, and their neighbours. */
@@ -54,6 +55,19 @@ export const LAKE_SHORE = 0.05;
 
 /** The people's grid's level on an engine of `level`. */
 export const peopleLevel = level => Math.min(6, level);
+
+/**
+ * The coast's sides on the engine's grid (src/grid/coast.js): today's Earth's, baked below the grid's scale (its
+ * mean mask is what they correct, so it adds none: a sea that later moves keeps today's joins); a seeded planet's
+ * mask, a strait's channel both sea and land, land what the ocean doesn't reach (a basin below sea level too).
+ */
+export function coastLabels(P) {
+  const tec = P.tec, g = P.grid, n = g.n;
+  if (tec.coast && tec.coast.length === g.nbr.length) return tec.coast;
+  const land = new Uint8Array(n);
+  for (let i = 0; i < n; i++) land[i] = tec.sea[i] ? 0 : 1;
+  return maskLabels(g, tec.strait || tec.sea, land);
+}
 
 /**
  * Each coarse cell's main river, the engine's cell within it (itself or a midpoint it parents) whose discharge
@@ -92,7 +106,7 @@ export function downOf(rcv, T, Q, out) {
  * below its level, reads as just above it, so land is where it's positive), the grounded ice (m), the twelve months'
  * surface temperature (°C) and rain (mm), the cover's trees and grass, the vegetation's NPP (kg C
  * per m² of vegetation a year), the zones' probabilities (NZ a cell), the ground's runoff (m/yr),
- * the rivers' discharge (m³/s), the lakes' share, permafrost's share, a month's T′ spread (K), a
+ * the rivers' discharge (m³/s), the lakes' share (their own, not the floods'), the floods' at their most, permafrost's share, a month's T′ spread (K), a
  * year's mean T′'s spread (K: the month's × √ of its memory, src/engine/year.js), a year's spread of log rain, the regolith (m), its production at bare rock (m/yr) and the rivers'
  * erosion (mm/yr); and on land the coast's sea's export production (g C m⁻² yr⁻¹, the most of its
  * sea neighbours': src/engine/life.js) and a lakeshore's lake's (E_LAKE of its production, on the
@@ -112,7 +126,7 @@ export function fieldsOf(P, f = null, T = null) {
   const coastSea = i => { if (tec.sea[i] || !ex) return 0; let m = 0; for (let t = G.nbrOff[i]; t < G.nbrOff[i + 1]; t++) { const j = G.nbr[t]; if (tec.sea[j]) m = Math.max(m, ex[j] || 0); } return m; };
   const dustOut = P.aeolian && P.aeolian.dust ? P.aeolian.dust.out : null;
   const Rv = P.rivers(), Qr = Rv.Qn;   // the rivers' year's mean discharge (Planet.rivers), not the landscape's own (its erosion's, read between its steps), and their own: the people keep their canals' books
-  const pp = P.life.lakePP, lw = c.lakeWet, lakeAt = j => (!tec.sea[j] && lw[j] > LAKE_SHORE ? LIFE.E_LAKE * (pp[j] || 0) : 0);
+  const pp = P.life.lakePP, lw = P.lakes.wetY, lakeAt = j => (!tec.sea[j] && lw[j] > LAKE_SHORE ? LIFE.E_LAKE * (pp[j] || 0) : 0);
   const shoreLake = i => { if (tec.sea[i] || !pp) return 0; let m = lakeAt(i); for (let t = G.nbrOff[i]; t < G.nbrOff[i + 1]; t++) m = Math.max(m, lakeAt(G.nbr[t])); return m; };
   // The arcs as the people's ores read them: the most arc volcanism within ARC_REACH of a cell. The plates keep it
   // at the trench, offshore where ocean sinks under a continent; the volcanic front and its porphyry belts stand
@@ -121,7 +135,8 @@ export function fieldsOf(P, f = null, T = null) {
   for (let k = 0; k < ringsA; k++) { const a = Float64Array.from(arcNear); for (let i = 0; i < N; i++) for (let t = G.nbrOff[i]; t < G.nbrOff[i + 1]; t++) if (a[G.nbr[t]] > arcNear[i]) arcNear[i] = a[G.nbr[t]]; }
   const src = {
     elev: i => tec.sea[i] ? Math.min(-1e-3, tec.elev[i] - s) : Math.max(1e-3, tec.elev[i] - s), ice: i => P.ice.H[i], ft: i => P.life.veg.ft[i], fg: i => P.life.veg.fg[i], npp: i => P.life.veg.pi[i],
-    runoff: i => c.runoff[i], discharge: i => Qr[i], lake: i => c.lakeWet[i], perma: i => c.soil.permafrost[i],
+    runoff: i => c.runoff[i], discharge: i => Qr[i], lake: i => lw[i], perma: i => c.soil.permafrost[i],
+    flood: i => P.floods.shareMax[i],   // the floods' share at their most in the year (src/engine/floods.js): the floodplain
     sigT: i => sigT[i], sigTy: i => sigT[i] * Math.sqrt(sp.mem[i]), sigP: i => (map[i] > 1 ? P.year.annualRainSpread(i, map[i]) : 0),
     sea: coastSea, lakeEx: shoreLake, reg: i => P.regolith.h[i], p0: i => P.regolith.p0(i), ero: i => P.land.erosion[i] || 0,
     arc: i => arcNear[i], phi: i => tec.phi[i], age: i => Math.max(0, tec.t - tec.tf[i]),   // the ores' geology: arc volcanism, the felsic fraction, the crust's age (Myr)
@@ -162,6 +177,14 @@ export function fieldsOf(P, f = null, T = null) {
         for (let i = 0; i < n; i++) out[w * i + m] = y[i];
       }
     }
+  }
+  // The coast kept (src/grid/coast.js): each water and landmass whole on the people's grid as below its scale,
+  // a strait narrower than a cell open and an isthmus land; the sides go on to the routes' grid.
+  const Lc = T ? coarsen(T, coastLabels(P)) : coastLabels(P), face = new Uint8Array(n);
+  keepCoast(g, Lc, f.elev, face);
+  for (let i = 0; i < n; i++) {
+    f.elev[i] = face[i] ? Math.max(1e-3, f.elev[i]) : Math.min(-1e-3, f.elev[i]);
+    for (let k = 0, o = g.nbrOff[i], m = g.nbrOff[i + 1] - o; k < 6; k++) f.coast[6 * i + k] = k < m ? Lc[o + k] : 0;
   }
   downOf(Rv.rt.rcv, T, Qr, f.down);
   f.co2 = P.carbon.pco2; f.meanT = c.stats.meanT; f.settled = c.stats.settled; f.version = c.version;

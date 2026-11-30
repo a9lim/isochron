@@ -13,7 +13,7 @@
 //            gyres' current along the edge, never below an oar's V_ROW, over the open share of the
 //            year (sea ice closes it); by land, a road's C_LAND a km × (1 + climb/H_CLIMB) ÷ (1 +
 //            R_ROAD × the roads built at its ends + K_CANAL × the land their canals water: routes follow
-//            works, batch 3f), a river boats ply (both ends past Q_NAV) at C_DOWN downstream, C_UP up, a
+//            works, batch 3f), a river boats ply (the drainage stepping between them, past Q_NAV) at C_DOWN downstream, C_UP up, a
 //            lake's C_DOWN; a port (land to sea) C_PORT. Sea : river : road ≈ 1 : 5 : 30 is the pre-industrial ratio
 //            (Diocletian's price edict of 301 as historians read it, from memory); the ship's
 //            polar and the port's cost are synthesis. Each leg sails when its wind serves, so where
@@ -56,6 +56,7 @@
 import { buildGrid } from '../grid/icosphere.js';
 import { makeTransfer } from '../grid/transfer.js';
 import { shared, toShared } from './shared.js';
+import { coarsen, keepCoast, sidesOf, reverse } from '../grid/coast.js';
 import { parallelSync } from './pool.js';
 
 const R = 6371;
@@ -249,6 +250,26 @@ export class Routes {
       alive[i] = land[i] && pp.loc[i] >= 0 && pp.H.alive[pp.loc[i]] ? 1 : 0;
     }
     const T = this.T = g6.level > lv ? makeTransfer(g6, g) : null;
+    // The coast kept on this grid too (src/grid/coast.js): the people's sides coarsened, each water and landmass whole.
+    // Each node's home water (`home`, the sea piece most of its seaward sides meet), and ports only between a
+    // land node's and a sea node's home waters: a node between two waters (an isthmus) ships on one, its other
+    // coast reached overland, and a sea node's water cut off within it (a canal's lake) is no harbour.
+    this.home = null;
+    if (T && f.coast) {
+      const face = new Uint8Array(n), L = this.sides = coarsen(T, sidesOf(g6, f.coast));
+      keepCoast(g, L, f.elev, face);
+      for (let i = 0; i < n; i++) {
+        if (face[i] === land[i]) continue;
+        land[i] = face[i]; elev[i] = Math.max(0, f.elev[i]); sheet[i] = land[i] && f.ice[i] >= pp.P.ICE_MAX ? 1 : 0;
+        alive[i] = land[i] && pp.loc[i] >= 0 && pp.H.alive[pp.loc[i]] ? 1 : 0;
+      }
+      const home = this.home = new Uint8Array(n), cnt = new Int32Array(16);
+      for (let i = 0; i < n; i++) {
+        cnt.fill(0);
+        for (let o = g.nbrOff[i]; o < g.nbrOff[i + 1]; o++) if (!land[g.nbr[o]] && (L[o] & 15)) cnt[L[o] & 15]++;
+        for (let a = 1; a < 16; a++) if (cnt[a] > cnt[home[i]]) home[i] = a;
+      }
+    }
     this.G = twelve(g); this.G.nbrOff = toShared(this.G.nbrOff); this.G.nbr = toShared(this.G.nbr);
     // Each sea node's distance to land (km, along the ring's edges), for the open ocean's legs.
     {
@@ -264,7 +285,11 @@ export class Routes {
     for (let c = 0; c < nL; c++) {
       const i = pp.cells[c];
       let node = i;
-      if (i >= n) {
+      if (i < n && !land[i]) {   // its node turned to sea (the coast kept): a neighbour, living land first
+        let best = -1, bs = -1;
+        for (let o = g.nbrOff[i]; o < g.nbrOff[i + 1]; o++) { const v = g.nbr[o], sc = alive[v] ? 2 : land[v] ? 1 : 0; if (sc > bs) { bs = sc; best = v; } }
+        node = best;
+      } else if (i >= n) {
         const a = T.par[2 * (i - T.nc)], b = T.par[2 * (i - T.nc) + 1];
         node = alive[a] ? a : alive[b] ? b : land[a] ? a : land[b] ? b : a;
       }
@@ -350,6 +375,32 @@ export class Routes {
    * sea ice, the rivers and lakes boats ply) and the works people have built (`nodeWorks`): the coasting
    * sail's, the ocean's and the steam's. Into eS, eO, eI.
    */
+  /**
+   * The rivers boats ply between neighbouring nodes, per side (1 downstream, −1 up, 0 none): where the people's
+   * drainage (`down`) steps from one node's cells (its own and its edges' midpoints) into another's, both ends of
+   * the step past Q_NAV. A river crossing between them, not two rivers either side of a divide.
+   */
+  rivers(f) {
+    const g = this.g, n = g.n, T = this.T, C = this.C, dir = new Int8Array(g.nbrOff[n]), nf = f.down ? f.down.length : 0;
+    const nodes = c => (c < n ? [c] : T ? [T.par[2 * (c - n)], T.par[2 * (c - n) + 1]] : []);
+    for (let c = 0; c < nf; c++) {
+      const d = f.down[c];
+      if (!(d >= 0) || !(f.discharge[c] > C.Q_NAV) || !(f.discharge[d] > C.Q_NAV)) continue;
+      for (const u of nodes(c)) for (const v of nodes(d)) {
+        if (u === v) continue;
+        for (let o = g.nbrOff[u]; o < g.nbrOff[u + 1]; o++) if (g.nbr[o] === v) { dir[o] = 1; break; }
+        for (let o = g.nbrOff[v]; o < g.nbrOff[v + 1]; o++) if (g.nbr[o] === u) { if (!dir[o]) dir[o] = -1; break; }
+      }
+    }
+    return dir;
+  }
+
+  /** Does the port between nodes u and v (side o, u → v) lie off either's home water (`home`)? */
+  offHome(u, v, o) {
+    const H = this.home, a = this.sides[o] & 15, b = this.sides[reverse(this.g)[o]] & 15;
+    return (H[u] !== 0 && a !== H[u]) || (H[v] !== 0 && b !== H[v]);
+  }
+
   price(f) {
     const C = this.C, pp = this.pp, g = this.g, n = g.n, m = g.nbrOff[n], land = this.land, sheet = this.sheet, elev = this.elev, T = this.T;
     const ice = new Float32Array(n), Q = new Float32Array(n), lake = new Float32Array(n);
@@ -360,7 +411,7 @@ export class Routes {
       if (q > Q[a]) Q[a] = q; if (q > Q[b]) Q[b] = q; if (l > lake[a]) lake[a] = l; if (l > lake[b]) lake[b] = l;
     }
     this.nodeWorks();
-    const rd = this.nRd, cn = this.nCn, rl = this.nRl;
+    const rd = this.nRd, cn = this.nCn, rl = this.nRl, riv = this.rivers(f);
     // Directed costs on the layers: the ocean-going sail's (cO), the coasting craft's (cS: an open-ocean leg
     // (1 + K_OPEN o)-fold, o its ends' mean distance from land past D_COAST, soft over W_COAST), steam's.
     const cS = new Float32Array(m), cO = new Float32Array(m), cI = new Float32Array(m), dL = this.dLand;
@@ -377,9 +428,11 @@ export class Routes {
         let wa = 0; for (let p = 0; p < 6; p++) wa += (w[3 * p] * h[0] + w[3 * p + 1] * h[1] + w[3 * p + 2] * h[2]) / 6;
         cI[o] = km * C.C_STEAM * C.V_STEAM / Math.max(0.5 * C.V_STEAM, C.V_STEAM + cu[0] * h[0] + cu[1] * h[1] + cu[2] * h[2] + C.K_STEAM * wa) / Math.max(C.ICE_OPEN, open);
       } else if (land[u] && land[v]) {
-        const iced = ice[u] || ice[v] ? C.ICE_LAND : 1, nav = Q[u] > C.Q_NAV && Q[v] > C.Q_NAV ? (Q[v] >= Q[u] ? 1 : -1) : 0;
+        const iced = ice[u] || ice[v] ? C.ICE_LAND : 1, nav = riv[o];
         this.landCost(km, Math.abs(elev[u] - elev[v]), 0.5 * (rd[u] + rd[v]), 0.5 * (cn[u] + cn[v]), 0.5 * (rl[u] + rl[v]), nav, lake[u] > C.LAKE_NAV && lake[v] > C.LAKE_NAV, lc);
         cS[o] = cO[o] = lc[0] * iced; cI[o] = lc[1] * iced;
+      } else if (this.home && this.offHome(u, v, o)) {   // a coast off its node's home water: overland to a neighbour's
+        cS[o] = cO[o] = cI[o] = Infinity;
       } else {   // a port: the coast's half of the edge at sea
         const iced = ice[land[u] ? u : v] ? C.ICE_LAND : 1;
         cS[o] = cO[o] = (C.C_PORT + 0.5 * km * C.C_SEA) * iced; cI[o] = (C.C_PORT_IND + 0.5 * km * C.C_STEAM) * iced;

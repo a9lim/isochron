@@ -117,3 +117,26 @@ test('routes follow works: railways carry steam by land as far as they are built
   assert.equal(o[0], km * C.C_LAND / (1 + C.R_ROAD));
   assert.ok(Math.abs(o[1] - (0.5 * km * C.C_RAIL + 0.5 * o[0])) < 1e-9, 'half the room built: half the freight by rail');
 });
+
+test('boats ply a river between the nodes it runs through, not two rivers either side of a divide', async () => {
+  const { makeTransfer } = await import('../src/grid/transfer.js');
+  const fine = buildGrid(5), g = buildGrid(4), T = makeTransfer(fine, g), C = ROUTES;
+  const near = (lat, lon) => { let b = -1, bd = -2; const q = [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]; for (let i = 0; i < fine.n; i++) { const d = fine.pos[3 * i] * q[0] + fine.pos[3 * i + 1] * q[1] + fine.pos[3 * i + 2] * q[2]; if (d > bd) { bd = d; b = i; } } return b; };
+  const chain = (a, b) => { const prev = new Int32Array(fine.n).fill(-2), q = [a]; prev[a] = -1; for (let h = 0; h < q.length && prev[b] === -2; h++) { const u = q[h]; for (let t = fine.nbrOff[u]; t < fine.nbrOff[u + 1]; t++) { const v = fine.nbr[t]; if (prev[v] === -2) { prev[v] = u; q.push(v); } } } const out = []; for (let x = b; x >= 0; x = prev[x]) out.unshift(x); return out; };
+  // Two rivers flowing south side by side, a few hundred km apart, each to its own mouth.
+  const f = { down: new Float32Array(fine.n).fill(-1), discharge: new Float32Array(fine.n) };
+  const D = Math.PI / 180, rivers = [chain(near(30 * D, 0), near(0, 0)), chain(near(30 * D, 5 * D), near(0, 5 * D))];
+  for (const r of rivers) for (let k = 0; k < r.length; k++) { f.discharge[r[k]] = 2 * C.Q_NAV; if (k + 1 < r.length) f.down[r[k]] = r[k + 1]; }
+  const riv = Routes.prototype.rivers.call({ g, T, C }, f);
+  const nodesOf = r => new Set(r.flatMap(c => (c < g.n ? [c] : [T.par[2 * (c - g.n)], T.par[2 * (c - g.n) + 1]])));
+  const A = nodesOf(rivers[0]), B = nodesOf(rivers[1]);
+  let along = 0, across = 0;
+  for (let u = 0; u < g.n; u++) for (let o = g.nbrOff[u]; o < g.nbrOff[u + 1]; o++) {
+    const v = g.nbr[o], same = (A.has(u) && A.has(v)) || (B.has(u) && B.has(v));
+    if (riv[o]) assert.ok(same, 'a boat edge joins nodes one river runs through');
+    if (riv[o] === 1) along++;
+    if (!same && ((A.has(u) && B.has(v)) || (B.has(u) && A.has(v)))) { across++; assert.equal(riv[o], 0, 'no boats across the divide'); }
+  }
+  assert.ok(along >= 4, `boats down each river (${along} edges)`);
+  assert.ok(across > 0, 'the rivers\' nodes neighbour each other (the test is too easy otherwise)');
+});

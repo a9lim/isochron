@@ -234,7 +234,7 @@ export const PEOPLE = {
   // median on today's Earth and the seeded planets, ~12–14; upwelling coasts and river mouths ~30), so a
   // desert coast on an upwelling (Peru's, Namibia's) feeds people the land can't; plus F_LAKE × a
   // lakeshore's lake's on the same scale (src/engine/peoplelink.js, `lakeEx`); plus F_RIV × a river's
-  // floodplain share (as the fields', W_FP √Q a km of the cell's width: a tenth of it feeds as a median
+  // floodplain share (as the fields', the floods' at their most, `floodplain`: a tenth of it feeds as a median
   // coast; floodplain fisheries, the Amazon's várzea and the Mekong's, yield by the flooded area,
   // Welcomme's rule, from memory) × Q/(Q + Q_RIVER), so a wadi's trickle feeds no fishers (by √Q alone
   // every desert's streams did). Aquatic food is what let foragers live densely and stay put (Binford
@@ -274,7 +274,7 @@ export const PEOPLE = {
   F0: 1, CAP_A: 40,              // farmers per km² at adoption (at NPP_REF, before the seed is kept and famines taken), and the organic economy's ceiling on its growth (~150/km² of good farmland at the top, as pre-industrial China's and Egypt's, from memory; the recalibration's 40 binds through the last agrarian millennia, Wrigley's organic economy: at 100 it never did, and at 55 the industrial era ran away, 1950's people 5.3 B)
   // Crops' land (synthesis): a river's floodplain is watered and renewed by its floods (the Nile's,
   // the Ganges'), the uplands rain-fed on soils the rain leaches and fresh rock renews.
-  W_FP: 0.3, FP_MAX: 0.6, P_IRR: 1500,          // the floodplain's width, km per √(m³/s) of discharge (hydraulic geometry's width ∝ √Q, standard; the belt's multiple of the channel from memory: the Nile's ~15 km, the Yangtze's ~50), and its most of a cell; the water (mm a year) a floodplain's fields get, for their crops' climate
+  W_FP: 0.3, FP_MAX: 0.6, P_IRR: 1500,          // a river's valley strip, km per √(m³/s) of discharge, that its canals command K_CMD times over (hydraulic geometry's width ∝ √Q, standard; the belt's multiple of the channel from memory: the Nile's ~15 km, the Yangtze's ~50); the floodplain's most of a cell (its floods', `floodplain`); the water (mm a year) a floodplain's fields get, for their crops' climate
   B_FERT: 1.5,   // the uplands' renewal's floor in L_FERT's units, beside fresh rock's and dust's: low, an old, stable, dusted-little land (a shield's) farms poor however little its rain leaches it (Walker and Syers, from memory). Round 2's fit took 1 → 1.5, within eight draws' noise of 1; it bites only where the rain leaches (the Amazon's, West Africa's), not a dry old shield (Australia's: its soils' age, which the model doesn't carry, docs/CALIBRATION.md)
   // Paddies (round 2, synthesis; a9: paddies as works, not a kind): bunded, puddled fields hold the wet
   // season's rain, so the wet season's crop is cropped every year on land whose standing water keeps
@@ -849,6 +849,11 @@ export function partialG(v) {
  * between harvests (months; 12 for one harvest, and where nothing ripens), the months the crops grow,
  * the month before the harvest that ends the longest gap (−1 where none), and the harvests a year.
  */
+/** A river's floodplain: the share of cell i its floods cover at their most in the year (src/engine/floods.js, the fields' `flood`), at most FP_MAX. */
+export function floodplain(P, f, i) {
+  return f.flood ? Math.min(P.FP_MAX, Math.max(0, f.flood[i])) : 0;
+}
+
 export function calendar(mo, hCap, allGap, P, out = {}) {
   let nGrow = 0, s0 = -1;
   for (let m = 0; m < 12; m++) { if (mo[m] === 2) nGrow++; if (!mo[m]) s0 = m; }
@@ -1613,7 +1618,7 @@ export class People {
       // Foraging on land, and the water's: the coast's sea's export production (`sea`, src/engine/peoplelink.js),
       // a lakeshore's lake's (`lakeEx`) and a river's floodplain (its share as for the fields, below).
       H.bL[c] = H.alive[c] ? P.B0 * acc / P.NPP_REF * water * (1 - H.hot[c]) : 0;
-      const fp = Math.min(P.FP_MAX, P.W_FP * Math.sqrt(Math.max(0, f.discharge[i])) / Math.sqrt(H.area[c]));
+      const fp = floodplain(P, f, i);
       const ps = (coast && f.sea ? Math.max(0, f.sea[i]) / P.PS_REF : 0) + (f.lakeEx ? P.F_LAKE * Math.max(0, f.lakeEx[i]) / P.PS_REF : 0) + P.F_RIV * fp * f.discharge[i] / (f.discharge[i] + P.Q_RIVER);
       H.bS[c] = H.alive[c] ? P.B_SEA * ps / (1 + ps) * (1 - H.hot[c]) : 0;
       H.b[c] = H.bL[c] + H.bS[c];
@@ -1623,7 +1628,7 @@ export class People {
       H.sumH[c] = graze; H.winH[c] = graze * (1 - snowy) * sig((fg - P.G_HERD) / 0.1); H.fg[c] = fg; H.snowy[c] = snowy;
       // Crops (synthesis): on a river's floodplain watered (the climate's warmth alone limits them)
       // and renewed by its floods; on the uplands rain-fed, on soil the rain leaches.
-      const sfp = Math.min(P.FP_MAX, P.W_FP * Math.sqrt(Math.max(0, f.discharge[i])) / Math.sqrt(H.area[c]));
+      const sfp = fp;
       const leach = (f.runoff ? Math.max(0, f.runoff[i]) : 0.3) * Math.exp((Ta - 15) / P.T_LEACH), ero = f.ero ? Math.max(0, f.ero[i]) : 0, dep = f.dep ? Math.max(0, f.dep[i]) : 0;
       const lr = leach / (P.L_FERT * (P.B_FERT + ero / P.E_FERT + dep / P.D_FERT)), phi = 1 / (1 + lr);
       // The uplands a plough can work: not frozen, wet enough, not too steep (hillslopes steeper than

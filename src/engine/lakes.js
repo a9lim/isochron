@@ -120,8 +120,8 @@ export class Lakes {
     this.nb = 0;
     this.nr = 0;
     this.built = false;
-    this.flux = { runoff: 0, vertical: 0, toSea: 0 };    // km³ in the last call
-    this.total = { runoff: 0, vertical: 0, toSea: 0 };   // km³ since construction
+    this.flux = { runoff: 0, vertical: 0, toSea: 0, over: 0 };    // km³ in the last call (`over`: drawn past a catchment's runoff, so not taken)
+    this.total = { runoff: 0, vertical: 0, toSea: 0, over: 0 };   // km³ since construction
     this._V = 0; this._A = 0; this._L = 0; this._dL = 0;
   }
 
@@ -147,8 +147,7 @@ export class Lakes {
     const g = this.grid, n = this.n, nbrOff = g.nbrOff, nbr = g.nbr;
     const zf = r.zf, rcv = r.rcv, order = r.order, count = r.count, TOL = LAKES.TOL;
     this.z.set(z);
-    for (let i = 0; i < n; i++) {
-      if (!(zf[i] - z[i] > TOL)) continue;
+    for (let i = 0; i < n; i++) {   // every cell's (the floods read them too: src/engine/floods.js)
       let d = 0;
       for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) d += Math.abs(z[nbr[t]] - z[i]);
       this.ramp[i] = Math.max(Math.min(LAKES.RAMP, Math.max(LAKES.RAMP_MIN, d / (nbrOff[i + 1] - nbrOff[i]))), Math.min(LAKES.RAMP_CUT, 2 * this.cut[i]));
@@ -415,7 +414,8 @@ export class Lakes {
     const n = this.n, A = this.areaKm, ca = this.catch, I = this.I, wts = this.wts, rcl = this.regCells;
     I.fill(0);
     for (let i = 0; i < n; i++) { const t = ca[i]; if (t >= 0) I[t] += A[i] * runoff[i] * 1e-3; }
-    for (let t = 0; t < I.length; t++) if (I[t] < 0) I[t] = 0;   // a catchment drawn past its runoff (the people's canals) sends none
+    this.over = 0;
+    for (let t = 0; t < I.length; t++) if (I[t] < 0) { this.over -= I[t]; I[t] = 0; }   // a catchment drawn past its runoff (the people's canals, the floods) sends none
     for (let k = 0; k < rcl.length; k++) { const i = rcl[k]; wts[i] = A[i] * (runoff[i] - pe[i]) * 1e-3; }
   }
 
@@ -477,7 +477,7 @@ export class Lakes {
       }
       rin[q] = qin * idt; rout[q] = qout * idt;
     }
-    this.account(runIn, vert, toSea);
+    this.account(runIn, vert, toSea, this.over * dt);
     this.refresh(dt, false);
     const k = 1 - Math.exp(-dt / LAKES.YEAR);
     this.remember(this.yFresh ? 1 : k, k);
@@ -501,9 +501,9 @@ export class Lakes {
     return s;
   }
 
-  account(runIn, vert, toSea) {
-    this.flux.runoff = runIn; this.flux.vertical = vert; this.flux.toSea = toSea;
-    this.total.runoff += runIn; this.total.vertical += vert; this.total.toSea += toSea;
+  account(runIn, vert, toSea, over = 0) {
+    this.flux.runoff = runIn; this.flux.vertical = vert; this.flux.toSea = toSea; this.flux.over = over;
+    this.total.runoff += runIn; this.total.vertical += vert; this.total.toSea += toSea; this.total.over += over;
   }
 
   /**

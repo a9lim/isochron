@@ -1,6 +1,6 @@
 # Today's Earth: data, bake and check
 
-`?seed=earth` opens on today's Earth (`src/engine/earth.js`), from data put on the sim's level-7 grid here. The outputs are committed (`earth/earth.json`, `earth/earth-7.bin.gz`, `src/engine/gpts.js`, and `EARTH_CYCLES` in `src/engine/orbit.js`), so the site and the engine need none of this; it's here to remake them.
+`?seed=earth` opens on today's Earth (`src/engine/earth.js`), from data put on the sim's level-7 grid here. The outputs are committed (`earth/earth.json`, `earth/earth-7.bin.gz`, `earth/coast-7.bin.gz`, `src/engine/gpts.js`, and `EARTH_CYCLES` in `src/engine/orbit.js`), so the site and the engine need none of this; it's here to remake them.
 
 ## Fetch
 
@@ -32,6 +32,7 @@ The Python runs in throwaway uv environments (`uv run --with`), so nothing is in
 ```bash
 node tools/earth/cells.mjs 7
 uv run --no-project --with numpy --with scipy --with h5py --with pygplates python -I tools/earth/bake.py
+uv run --no-project --with numpy --with scipy --with h5py python -I tools/earth/coast.py            # writes earth/coast-7.bin.gz: the coast below the grid's scale
 uv run --no-project --with numpy --with scipy python -I tools/earth/orbit-fit.py          # prints EARTH_CYCLES for orbit.js
 uv run --no-project --with pmagpy --with pygplates python -I tools/earth/gpts.py          # writes src/engine/gpts.js
 uv run --no-project --with numpy --with scipy --with geopandas --with pyogrio --with rasterio python -I tools/earth/geology.py   # writes earth/geology*

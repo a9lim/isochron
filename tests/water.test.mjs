@@ -7,6 +7,7 @@ import { accumulatePass } from '../src/engine/landscape.js';
 import { traceRivers } from '../src/render/rivers.js';
 import { drainage } from '../src/engine/lakes.js';
 import { fieldsOf } from '../src/engine/peoplelink.js';
+import { FLOODS } from '../src/engine/floods.js';
 
 const R2 = 6371 * 6371;
 let shared = null;
@@ -30,7 +31,7 @@ test('water is kept over a year from the rain through the soil, the rivers and t
     step(inp);
   };
   const months0 = G.stepped, out = s.out, run = new Float64Array(n), evap = new Float64Array(n);
-  const books0 = { ...L.total }, V0 = L.storage();
+  const books0 = { ...L.total }, V0 = L.storage(), taken0 = P.floodsTaken || 0;
   // The ground's bank in the lakes' catchments (km³): discharged, not yet taken by the lakes.
   const banked = () => { let v = 0; for (let i = 0; i < n; i++) if (L.catch[i] >= 0) v += A[i] * G.bank[i] * 1e-6; return v; };
   const bank0 = banked();
@@ -65,8 +66,10 @@ test('water is kept over a year from the rain through the soil, the rivers and t
   assert.ok(Math.abs(resid) < 1e-5 * Rn, `soil residual ${(resid / Rn).toExponential(1)} of the rain`);
   assert.ok(Math.abs(toLakes + direct - Q * 1e-6) < 1e-6 * Q * 1e-6, 'runoff splits between the lakes and the sea');
   assert.ok(Math.abs(dV - (inL + vert - out2)) < 1e-6 * Math.max(1, inL), `lakes: storage ${dV} against the books ${inL + vert - out2}`);
-  // Across the ledgers: what the soil let go into the lakes' catchments is what the lakes took, or still in the bank.
-  assert.ok(Math.abs(toLakes - (inL + dBank)) < 1e-6 * toLakes, `soil to the lakes' catchments ${toLakes.toFixed(1)} km³ against ${inL.toFixed(1)} taken + ${dBank.toFixed(1)} banked`);
+  // Across the ledgers: what the soil let go into the lakes' catchments is what the lakes took, still in the bank, or
+  // what the rivers' floods on the way evaporated (src/engine/floods.js).
+  const fl = (P.floodsTaken || 0) - taken0 - (L.total.over - books0.over);
+  assert.ok(Math.abs(toLakes - (inL + dBank + fl)) < 1e-6 * toLakes, `soil to the lakes' catchments ${toLakes.toFixed(1)} km³ against ${inL.toFixed(1)} taken + ${dBank.toFixed(1)} banked + ${fl.toFixed(1)} the floods'`);
   assert.ok(Math.abs(mouths - (direct + out2)) < 0.08 * (direct + out2), `rivers at the coast ${mouths.toFixed(0)} km³ against ${(direct + out2).toFixed(0)}`);
 });
 
@@ -124,13 +127,15 @@ test('rivers run off an ice sheet over its surface: never up it, and none drawn 
 test("the rivers the people and the sea's mouths read follow the climate's runoff", () => {
   // Planet.rivers: the year's mean discharge down the lakes' drainage from the climate's runoff as it is now (the
   // landscape's own discharge, routed only when it steps, had held its opening's uniform runoff through the people's era).
-  const P = planet(), c = P.climate, n = P.grid.n, base = P.land.base, run0 = Float32Array.from(c.runoff);
+  // The floods' evaporation, from the months' runoff, held out (tests/floods.test.mjs).
+  const P = planet(), c = P.climate, n = P.grid.n, base = P.land.base, run0 = Float32Array.from(c.runoff), H0 = FLOODS.H_STAGE;
+  FLOODS.H_STAGE = 0; c.version++;
   const at = () => Float64Array.from(fieldsOf(P).discharge);   // as the people's fields carry it (and the sea's mouths, Life.seaInputs)
   const Q1 = at();
   for (let i = 0; i < n; i++) c.runoff[i] = 2 * run0[i];
   c.version++;
   const Q2 = at();
-  c.runoff.set(run0); c.version++;
+  c.runoff.set(run0); FLOODS.H_STAGE = H0; c.version++;
   let land = 0, off = 0, top = 0;
   for (let i = 0; i < n; i++) if (!base[i]) { land++; top = Math.max(top, Q1[i]); if (Math.abs(Q2[i] - 2 * Q1[i]) > 1e-4 * Math.max(1, Q1[i])) off++; }
   assert.ok(top > 0 && off === 0, `twice the runoff twice the discharge (${off} of ${land} land cells off)`);

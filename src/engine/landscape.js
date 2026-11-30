@@ -321,27 +321,29 @@ export class Landscape {
    * `drainage`: the rivers' own, which end at closed lakes and pass on spilling lakes'
    * overflow).
    */
-  monthly(runoffM, rt = null, draw = null) {
+  monthly(runoffM, rt = null, draw = null, draw12 = null) {
     const n = this.grid.n, out = new Float32Array(12 * n);
     if (!this.r) return out;
     const toM3s = 1e6 * 12 / 3.156e7;     // km² · m a month → m³/s
     // The twelve months down the drainage together, in one pass over the order; a draw (m³/s, the people's
-    // canals: Planet.canals) taken evenly over the months from what reaches it, never past none.
+    // canals: Planet.canals) taken evenly over the months from what reaches it, never past none, and one by
+    // month (`draw12`, twelve a cell: the floods' evaporation, src/engine/floods.js) alike.
     const q = this.q12 || (this.q12 = new Float64Array(12 * n)), base = this.base, A = this.areaKm;
     const { order, count, rcv } = rt || this.r, pass = rt ? rt.pass : null;
     for (let i = 0, o = 0; i < n; i++, o += 12) {
       if (base[i]) { for (let m = 0; m < 12; m++) q[o + m] = 0; continue; }
       const a = A[i], dr = draw && draw[i] > 0 ? draw[i] / toM3s : 0;
-      for (let m = 0; m < 12; m++) q[o + m] = a * runoffM[o + m] - dr;
+      for (let m = 0; m < 12; m++) q[o + m] = a * runoffM[o + m] - dr - (draw12 ? draw12[o + m] / toM3s : 0);
     }
+    const drawn = draw || draw12;
     for (let k = count - 1; k >= 0; k--) {
       const i = order[k], r = rcv[i], oi = 12 * i;
-      if (draw) for (let m = 0; m < 12; m++) if (q[oi + m] < 0) q[oi + m] = 0;
+      if (drawn) for (let m = 0; m < 12; m++) if (q[oi + m] < 0) q[oi + m] = 0;
       if (r < 0) continue;
       const p = pass ? pass[i] : 1, or = 12 * r;
       for (let m = 0; m < 12; m++) q[or + m] += q[oi + m] * p;
     }
-    for (let i = 0, o = 0; i < n; i++, o += 12) if (!base[i]) for (let m = 0; m < 12; m++) out[o + m] = (draw ? Math.max(0, q[o + m]) : q[o + m]) * toM3s;
+    for (let i = 0, o = 0; i < n; i++, o += 12) if (!base[i]) for (let m = 0; m < 12; m++) out[o + m] = (drawn ? Math.max(0, q[o + m]) : q[o + m]) * toM3s;
     return out;
   }
 

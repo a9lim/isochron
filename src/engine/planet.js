@@ -44,6 +44,7 @@ import { Volcanoes } from './volcanoes.js';
 import { Year, monthIndex } from './year.js';
 import { Ground } from './ground.js';
 import { Lakes, drainage, lakesKey } from './lakes.js';
+import { Floods } from './floods.js';
 import { Flexure } from './flexure.js';
 import { Regolith } from './regolith.js';
 import { CrustFlex, CRUSTFLEX } from './crustflex.js';
@@ -134,6 +135,9 @@ export class Planet {
     this.climate.ground = this.ground;
     this.lakes = new Lakes(this.grid);
     this.climate.lakes = this.lakes;
+    // The rivers' floods (src/engine/floods.js), solved with the rivers (`rivers`): open water to the climate.
+    this.floods = new Floods(this.grid);
+    this.climate.floods = this.floods;
     // From here a basin the sea leaves keeps its water for the lakes (the spin-up's went back to the sea).
     this.tec.lakeDepth = this.lakes.depth;
     this.tec.cutWater.fill(0); this.tec.cutHeld = 0; this.tec.lakeWater = 0;
@@ -301,6 +305,7 @@ export class Planet {
     const cs = this.climate.stats, open = this.climate.soilWarm && !(cs.settled && cs.cycles > cs.settled) && this.climate.version !== this.lakesClimate;
     if (!this.seaZeroed && cs.settled && cs.cycles > cs.settled && (this.earth || this.iceGrown)) this.zeroSea();
     const live = rate < PLANET.LAKES_LIVE && !open, due = Math.max(rate < PLANET.LAKES_SEASON ? 1 / 12 : 1, rate / 20);
+    this.lakesSeasonal = live && rate < PLANET.LAKES_SEASON;   // the drawn lakes and floods by the month (src/engine/worker.js)
     if (!open && (live ? this.lakesBank < due : this.lakesBank < due && this.climate.version === this.lakesClimate)) return;
     const { runoff, pe } = this.lakeForcing(live ? this.lakesBank : 0);
     if (live) this.lakes.step(this.lakesBank, runoff, pe); else this.lakes.equilibrium(runoff, pe, this.lakesBank);
@@ -337,9 +342,12 @@ export class Planet {
   lakeForcing(dt = 0) {
     const { runoff, pe } = this.lakeIn;
     this.ground.lakeRunoff(runoff, this.years, dt);
-    // The people's canals (src/engine/peoplelink.js): what they draw from a river its lake doesn't take in.
-    const d = this.canals;
-    if (d) { const A = this.land.areaKm; for (let i = 0; i < d.length; i++) if (d[i] > 0) runoff[i] -= d[i] * 3.156e7 / (A[i] * 1e6); }
+    // The people's canals (src/engine/peoplelink.js) and the floods' evaporation (src/engine/floods.js): what they take
+    // from a river its lake doesn't take in.
+    const A = this.land.areaKm, fl = this.floods.version ? this.floods.lossQ : null;
+    for (const d of [this.canals, fl]) if (d) for (let i = 0; i < d.length; i++) if (d[i] > 0) runoff[i] -= d[i] * 3.156e7 / (A[i] * 1e6);
+    // The floods' books (km³): what they took from the lakes' catchments over the steps.
+    if (fl && dt > 0) { const ca = this.lakes.catch; let v = 0; for (let i = 0; i < fl.length; i++) if (fl[i] > 0 && ca[i] >= 0) v += fl[i]; this.floodsTaken = (this.floodsTaken || 0) + v * dt * 3.156e7 * 1e-9; }
     pe.set(this.climate.peAnn);
     if (dt > 0 && dt < 1 && this.lakes.built) this.monthlyPE(pe, this.years - dt, dt);
     return this.lakeIn;
@@ -380,7 +388,8 @@ export class Planet {
    * (src/engine/lakes.js, `drainage`: closed lakes end their rivers, a spilling one passes its overflow)
    * over the ice's surface where there are sheets (Landscape.iceRoute, routed again when the landscape
    * steps or the lakes rebuild), and the year's mean discharge down it from the climate's runoff (Q,
-   * m³/s: the drawn rivers' months' mean). Kept until the landscape, the lakes or the climate move. (The
+   * m³/s: the drawn rivers' months' mean), less what their floods evaporate (src/engine/floods.js, solved here from
+   * the months' flow, `Q12`). Kept until the landscape, the lakes or the climate move. (The
    * landscape's own discharge is its erosion's, routed only when it steps, and every depression spilling:
    * read between its steps, as the people's era always was, it was a uniform 0.3 m a year's, a desert's
    * wadis rivers of hundreds of m³/s and the Amazon a fifth of itself.) `Qn` is the rivers' own flow,
@@ -395,7 +404,13 @@ export class Planet {
     R.rt = drainage(this.grid, L, this.lakes, R.iceR);
     const A = L.areaKm, base = L.base, run = this.climate.runoff, w = R.w, toM3s = 1e6 / 3.156e7;   // km² · m a year → m³/s
     for (let i = 0; i < n; i++) w[i] = base[i] ? 0 : A[i] * run[i];
-    accumulatePass(R.rt, w, R.q);
+    // The floods from the months' flow (src/engine/floods.js), and the rivers' own flow less what they evaporate.
+    if (this.lakes.built && this.climate.runoffM) {
+      R.Q12 = L.monthly(this.climate.runoffM, R.rt);
+      const lq = this.floods.solve(R.rt, R.Q12, this.lakes, this.tec.sea, this.climate, this.ice.H).lossQ;
+      for (let i = 0; i < n; i++) if (lq[i] > 0) w[i] -= lq[i] / toM3s;
+      drawnPass(R.rt, w, R.q);
+    } else accumulatePass(R.rt, w, R.q);
     for (let i = 0; i < n; i++) R.Qn[i] = base[i] ? 0 : R.q[i] * toM3s;
     const d = this.canals;
     if (d) {
