@@ -251,9 +251,9 @@ export class Routes {
     }
     const T = this.T = g6.level > lv ? makeTransfer(g6, g) : null;
     // The coast kept on this grid too (src/grid/coast.js): the people's sides coarsened, each water and landmass whole.
-    // Each node's home water (`home`, the sea piece most of its seaward sides meet), and ports only between a
-    // land node's and a sea node's home waters: a node between two waters (an isthmus) ships on one, its other
-    // coast reached overland, and a sea node's water cut off within it (a canal's lake) is no harbour.
+    // Each node's home water (`home`, the sea piece most of its seaward sides meet), and no port on a side meeting
+    // another water than either node's home: a node between two waters (an isthmus) ships on one, its other coast
+    // reached overland, and a sea node's water cut off within it (a canal's lake) is no harbour.
     this.home = null;
     if (T && f.coast) {
       const face = new Uint8Array(n), L = this.sides = coarsen(T, sidesOf(g6, f.coast));
@@ -395,10 +395,10 @@ export class Routes {
     return dir;
   }
 
-  /** Does the port between nodes u and v (side o, u → v) lie off either's home water (`home`)? */
+  /** Does the port between nodes u and v (side o, u → v) meet another water than either's home (`home`)? A side meeting none (its coast within the other cell) is no bar. */
   offHome(u, v, o) {
     const H = this.home, a = this.sides[o] & 15, b = this.sides[reverse(this.g)[o]] & 15;
-    return (H[u] !== 0 && a !== H[u]) || (H[v] !== 0 && b !== H[v]);
+    return (a !== 0 && H[u] !== 0 && a !== H[u]) || (b !== 0 && H[v] !== 0 && b !== H[v]);
   }
 
   price(f) {
