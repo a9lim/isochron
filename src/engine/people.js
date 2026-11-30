@@ -199,7 +199,7 @@
 //             the carriers eat; the people follow the food, and die faster in cities until
 //             sanitation; the cities' sizes weigh their dwellers' minds (urban scaling, the world's
 //             minds kept). Industry's machines on its workers' footprint (drawn).
-//   origin    the first people (Homo sapiens, 150 kyr before the dial runs out on Earth) at the heart
+//   origin    the first people (Homo sapiens, ~215 kyr before the dial runs out on Earth) at the heart
 //             of the broadest tree–grass mosaic on the landmass that can hold the most of them, summed
 //             over R_ORIGIN (speculation). The archaic peoples before them (batch 4c, `archaics`) live on
 //             the home world-island (`home`) at a fixed knowledge, sharing the land's food with the
@@ -447,9 +447,12 @@ export const PEOPLE = {
   // replaces the other and an archaic land is open to the first people only as far as they outforage it. The
   // archaics grow at R_ARCH (B_PRE − D_LO), their crowding by the moderns counted to C_ARCH, and pass into the
   // moderns at R_ASSIM a year as often as they meet (the moderns' density against RHO_COPY, as copying's), so
-  // none is made or lost; no ancestry is kept (a9). The game is wary where they lived, softly (by their density
-  // over RHO_WARY), and the Settlement map draws their land in a tone between terra incognita and the land's.
-  Z_AK: 0.5, F_ARCH: 1.65, R_ARCH: 0.02, C_ARCH: 3, R_ASSIM: 2e-3, RHO_WARY: 0.005,
+  // none is made or lost; no ancestry is kept (a9). R_ASSIM is a trickle: ~2% of the people the archaics' when
+  // they're gone (Neanderthals' share outside Africa, from memory); at 2e-3 two thirds of them passed into the
+  // moderns, carrying the first people across Eurasia within ~10 kyr. With it this weak, past F_ARCH ~1.72 the
+  // first people never leave Africa. The game is wary where they lived, softly (by their density over RHO_WARY),
+  // and the Settlement map draws their land in a tone between terra incognita and the land's.
+  Z_AK: 0.5, F_ARCH: 1.65, R_ARCH: 0.02, C_ARCH: 3, R_ASSIM: 2e-5, RHO_WARY: 0.005,
   // Farming. Its origin's knowledge is sharp (W_FARM): at 0.15 the hazard's tail, summed over every
   // place and millennium, began the first fields at knowledge ~2.6, ~17 kyr before early takeoff (and
   // 12–25 kyr before industry), where history's began ~11.4 kyr ago (the Fertile Crescent; Zeder 2011),

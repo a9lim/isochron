@@ -28,6 +28,10 @@ a9's: distributaries, a lake a river backs into (a Tonle Sap), and Suez's kind o
 
 Next: canals across land as works (a short land gap between two waters, built where the trade that would cross it pays: Suez, Panama, Kiel, the summit canals); dams as sills the people raise (parked: they'd end the flood pulse and add hydropower).
 
+## The archaic peoples (on `archaics`, 2026-11-30)
+
+Assimilation is now a trickle (R_ASSIM 2×10⁻⁵: ~2% of the people come from the archaics when they're gone, against two thirds at 2×10⁻³). So the first people leave Africa when their knowledge lets them, rather than by absorbing whoever they meet: Sahul 104 → 47 kyr before early takeoff, Europe 78 → 67, the forager era ~165 → ~217 kyr. Retunes and releases slimmed to the fewest draws that show the thing (AGENTS.md).
+
 ## Then: the game (batch 5)
 
 Parked behind batch 4 (a9, 2026-11-25). Its last act takes the race's coordination, safety and claims (a9, 2026-11-28; the race's economics are batch 4.5's). The endings' draw reads a state (seam rule 4).

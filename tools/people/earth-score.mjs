@@ -39,6 +39,7 @@ async function one(ov, run) {
   const ev = {};
   pp.onEvent = (t, k, s) => { if (!ev[k]) ev[k] = { t, s }; };
   pp.seed();
+  const t0 = pp.t;
   // The industrial era at history's dates (industry's start as 1760: +110 is 1870, +153 1913, +190 1950, +213
   // 1973, +240 2000): the people, the world's income a person (food and goods, sy), the richest region's
   // against the poorest's (regions with 1% of the people or more), industry's share of the people, and the
@@ -58,7 +59,8 @@ async function one(ov, run) {
   };
   // When each continent is first peopled (its first 10,000 people, and more than its archaic peoples: batch 4c), checked every 500 years.
   const CN = Object.keys(CONT), contOf = Int8Array.from(regOf, r => CN.findIndex(n => CONT[n].includes(r))), peopled = {};
-  let chk = -1e9, by = null;
+  // The archaic peoples' 99% gone, and those who passed into the moderns by then against the people then.
+  let chk = -1e9, by = null, aGone = null;
   // The world's milestones (its people passing 1, 1.5, 2, 3, 4, 5 and 6 billion), and the regions' shares at early takeoff.
   const MILE = [1, 1.5, 2, 3, 4, 5, 6], mile = {};
   const shares = () => { const b = new Float64Array(REGIONS.length); let tot = 0; for (let c = 0; c < pp.nL; c++) { tot += pp.Ntot[c]; if (regOf[c] >= 0) b[regOf[c]] += pp.Ntot[c]; } return { b, tot }; };
@@ -71,6 +73,7 @@ async function one(ov, run) {
     pp.step(pp.nextDt());
     const N = pp.history[pp.history.length - 1].people;
     for (const x of MILE) if (mile[x] == null && N >= x * 1e9) mile[x] = pp.t;
+    if (!aGone && pp.archN < 0.01 * pp.archN0) aGone = { t: pp.t, ab: pp.assim / N };
     if (ev.present && !by) by = shares();
     if (ev.industry && !atInd) atInd = shares();
     if (ev.farming && pp.t - tS >= 10) { tS = pp.t; let a = 0, e = 0; for (let c = 0; c < pp.nL; c++) { const k = contOf[c]; if (k === CN.indexOf('Americas')) a += pp.Ntot[c]; else if (k === CN.indexOf('Europe')) e += pp.Ntot[c]; } fallS.push([pp.t, a, e]); }
@@ -98,6 +101,7 @@ async function one(ov, run) {
   const tP = ev.present ? ev.present.t : pp.t, s1 = h.find(x => (x.states || 0) > 0.5);
   const agr = ev.industry ? { fields: ev.farming ? (tP - ev.farming.t) / 1e3 : null, state: s1 ? (tP - s1.t) / 1e3 : null, europe: peopled.Europe != null ? (tP - peopled.Europe) / 1e3 : null,
     sahul: peopled.Oceania != null ? (tP - peopled.Oceania) / 1e3 : null, americas: peopled.Americas != null ? (tP - peopled.Americas) / 1e3 : null,
+    origin: (tP - t0) / 1e3, arch: aGone ? (tP - aGone.t) / 1e3 : null, absorbed: aGone ? aGone.ab : null,
     pop: [11.76e3, 1.76e3, 0.26e3].map(b => near(ev.industry.t - b).people) } : null;
   const states = ev.industry ? [ev.industry.t - 3000, ev.industry.t - 1000, ev.industry.t, ev.present ? ev.present.t : pp.t].map(t => { const x = near(t); return [x.states || 0, x.stTop || 0, x.stHeld || 0]; }) : null;
   const dialN = ev.dial ? near(ev.dial.t).people : null;
@@ -135,7 +139,7 @@ if (process.argv[1] !== fileURLToPath(import.meta.url)) {
   // Sands); the first fields ~11.4 (the Fertile Crescent), the first state ~5.45 (Uruk); people as McEvedy and Jones
   // (Kremer's table) to HYDE 3.3 and the Census Bureau's range.
   const ag = runs.filter(r => r.agr), md = a => { const b = a.filter(v => v != null).sort((p, q) => p - q); return b.length ? b[b.length >> 1] : NaN; };
-  if (ag.length) console.log(`the agrarian era, medians in kyr before early takeoff (history's before-present): people reach Europe ${md(ag.map(r => r.agr.europe)).toFixed(0)} (~45), Sahul ${md(ag.map(r => r.agr.sahul)).toFixed(0)} (47–65), the Americas ${md(ag.map(r => r.agr.americas)).toFixed(0)} (≥21–23) · the first fields ${md(ag.map(r => r.agr.fields)).toFixed(1)} (~11.4) · the first state ${md(ag.map(r => r.agr.state)).toFixed(1)} (~5.45) · people at 10,000 BCE ${(md(ag.map(r => r.agr.pop[0])) / 1e6).toFixed(0)} M (1–10), 1 CE ${(md(ag.map(r => r.agr.pop[1])) / 1e6).toFixed(0)} M (170–255), 1500 ${(md(ag.map(r => r.agr.pop[2])) / 1e6).toFixed(0)} M (425–503)`);
+  if (ag.length) console.log(`the agrarian era, medians in kyr before early takeoff (history's before-present): the first people ${md(ag.map(r => r.agr.origin)).toFixed(0)} (Homo sapiens ~300) · the archaics 99% gone ${md(ag.map(r => r.agr.arch)).toFixed(0)} (40–30), ${(100 * md(ag.map(r => r.agr.absorbed))).toFixed(1)}% of the people then from them (Neanderthals' ~2% outside Africa) · people reach Europe ${md(ag.map(r => r.agr.europe)).toFixed(0)} (~45), Sahul ${md(ag.map(r => r.agr.sahul)).toFixed(0)} (47–65), the Americas ${md(ag.map(r => r.agr.americas)).toFixed(0)} (≥21–23) · the first fields ${md(ag.map(r => r.agr.fields)).toFixed(1)} (~11.4) · the first state ${md(ag.map(r => r.agr.state)).toFixed(1)} (~5.45) · people at 10,000 BCE ${(md(ag.map(r => r.agr.pop[0])) / 1e6).toFixed(0)} M (1–10), 1 CE ${(md(ag.map(r => r.agr.pop[1])) / 1e6).toFixed(0)} M (170–255), 1500 ${(md(ag.map(r => r.agr.pop[2])) / 1e6).toFixed(0)} M (425–503)`);
   // History (Maddison 2003: people, and income at $400 1990 GK$ a sy; the richest against the poorest as the US's
   // against Africa's; Eloranta and Harrison: ~31% of the world's people in dependencies in 1913).
   const HIST = [[1870, 1.27, 2.19, 4.9], [1913, 1.79, 3.81, 8.3], [1950, 2.52, 5.28, 10.7], [1973, 3.92, 10.2, 11.8], [2000, 6.07, 15.0, 19.2]];
