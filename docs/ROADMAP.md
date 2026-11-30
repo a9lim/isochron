@@ -18,7 +18,7 @@ Three levels: places (the energy that reaches them, factories, siting), polities
 
 Legs 1–3 landed on `batch-4.5` (2026-11-28): the places' sum (`placeShares`), energy by market (`markets`, `fuel`, the grid as works, ores' freight and rent, the factory's claim), AI by polity (`aiGroups`, `labourG`). Recalibrated (2026-11-29) on a re-sketch for the energy flux equator's climate and Earth's coal: fixed capital's return at the places' efficient allocation, the farms' lift by the people it reaches, A_I0 4, R_EF0 1,250 (`docs/CALIBRATION.md`). Then a9's two nits (2026-11-29): the peoples spread over most of the torus (contact R_CONT 0.0025, its floor 0.02; before, a quarter of it), with industry across borders and peoples at B_IND 0.25 and L_IND 0.5 and medicine past Z_MOD 7.3 to keep the industrial era, Z_AI 9.81; and AI's algorithms held by its labs and leaked, as models are (a group's had followed its researchers' mean learning, so a conquest of poorer land had swung AI's work several-fold a step). Then the Culture map's splotches (a9, the same day): the drift a field over the land (octaves at ~7,200 to 1,800 km, a tenth each way's own), so a people drifts whole, with contact back to 0.02; industry's spread at B_IND 0.1 and L_IND 0.7, Z_AI 9.84; and the states' fiscal strain bounded where a state's revenue had all but gone (its overflow had emptied two draws in 32).
 
-## Waterways (on `waterways`, 2026-11-30)
+## Waterways (2026-11-30)
 
 a9's: distributaries, a lake a river backs into (a Tonle Sap), and Suez's kind of canal; three legs, the canals across land left for later (a9).
 
@@ -28,7 +28,7 @@ a9's: distributaries, a lake a river backs into (a Tonle Sap), and Suez's kind o
 
 Next: canals across land as works (a short land gap between two waters, built where the trade that would cross it pays: Suez, Panama, Kiel, the summit canals); dams as sills the people raise (parked: they'd end the flood pulse and add hydropower).
 
-## The archaic peoples (on `archaics`, 2026-11-30)
+## The archaic peoples (2026-11-30)
 
 Assimilation is now a trickle (R_ASSIM 2×10⁻⁵: ~2% of the people come from the archaics when they're gone, against two thirds at 2×10⁻³). So the first people leave Africa when their knowledge lets them, rather than by absorbing whoever they meet: Sahul 104 → 47 kyr before early takeoff, Europe 78 → 67, the forager era ~165 → ~217 kyr. Retunes and releases slimmed to the fewest draws that show the thing (AGENTS.md).
 
