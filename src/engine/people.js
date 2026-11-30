@@ -4773,15 +4773,18 @@ export class People {
     // Densities as log₁₀ (people and robots a km², 10⁻⁹ for none), so the globe interpolates them in
     // log: a dense cell fades over its neighbours rather than filling its hexagon at a city's tint.
     for (let i = 0; i < n; i++) { out[8 * i] = Math.log10(Math.max(out[8 * i], 1e-9)); out[8 * i + 6] = Math.log10(Math.max(out[8 * i + 6], 1e-9)); }
-    // Reached, carried onto the cells beside reached land where no one could live (the sea, a lake,
-    // an ice sheet), so the frontier's hairline runs where land is unreached, not along a coast.
-    const g = this.planet.grid, fd = this.fields, rch = this.rchB && this.rchB.length === n ? this.rchB : (this.rchB = new Uint8Array(n));
-    for (let i = 0; i < n; i++) rch[i] = out[8 * i + 7] > 0 ? 1 : 0;
+    // Reached, carried onto the cells beside land where no one could live (the sea, a lake, an ice
+    // sheet) as the most of their neighbours', so the frontier's hairline runs where land is unreached,
+    // not along a coast, and the archaic peoples' tone (below ½, not reached) reaches the shore.
+    const g = this.planet.grid, fd = this.fields, rch = this.rchB && this.rchB.length === n ? this.rchB : (this.rchB = new Float32Array(n));
+    for (let i = 0; i < n; i++) rch[i] = out[8 * i + 7];
     for (let i = 0; i < n; i++) {
-      if (rch[i]) continue;
+      if (rch[i] > 0) continue;
       const c = this.loc[i];
       if (c >= 0 && H.alive[c] && !(fd && fd.lake && fd.lake[i] > 0.3)) continue;
-      for (let t = g.nbrOff[i]; t < g.nbrOff[i + 1]; t++) if (rch[g.nbr[t]]) { out[8 * i + 7] = 1; break; }
+      let r = 0;
+      for (let t = g.nbrOff[i]; t < g.nbrOff[i + 1]; t++) r = Math.max(r, rch[g.nbr[t]]);
+      out[8 * i + 7] = r;
     }
     return out;
   }
