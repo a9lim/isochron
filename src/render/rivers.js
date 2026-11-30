@@ -11,7 +11,7 @@
 // course, so it ends on the coast the globe draws. Each point keeps its
 // discharge, which sets line weight (the parent AGENTS.md's "Depict, don't decorate").
 // Rivers stop at lakes and start again at their outlets; a distributary (src/engine/lakes.js)
-// leaves its river's course where it splits. With the climate's
+// starts at a node of its own, joined to its river's course by a short link. With the climate's
 // months (`Q12`), each point also keeps its discharge month by month, and
 // rivers big enough only in their wet season are traced too (the page draws
 // their beds dry the rest of the year).
@@ -28,6 +28,8 @@ export const RIVER_MIN = 1500;   // m³/s: a river worth drawing at this grid's 
 // rivers within about one step of line weight of each other (a step is ×2.85 in discharge), so
 // that neither reads as the one running on.
 export const NODE = 0.4;
+/** A delta's channels are drawn down to this share of the threshold (`traceRivers`, the line's `minW`). */
+export const DELTA_MIN = 0.25;
 
 /**
  * `drawn`: the coast as the globe draws it (surface.js, coastField: km, negative on the ocean), whose
@@ -58,7 +60,18 @@ export function traceRivers(grid, land, drawn = null, Q12 = null, qmin = RIVER_M
   const big = new Uint8Array(n);
   const onLand = i => !drawn || drawn[i] > 0;
   const ice = rt && rt.ice;   // no river on an ice sheet: its water leaves at the margin
-  for (let i = 0; i < n; i++) if ((Q[i] >= qmin || (peak && peak[i] >= 1.5 * qmin)) && rcv[i] >= 0 && !isLake(i) && onLand(i) && !(ice && ice[i])) big[i] = 1;
+  const course = i => rcv[i] >= 0 && !isLake(i) && onLand(i) && !(ice && ice[i]);
+  for (let i = 0; i < n; i++) if ((Q[i] >= qmin || (peak && peak[i] >= 1.5 * qmin)) && course(i)) big[i] = 1;
+  // A delta's channels (src/engine/lakes.js, `rcv2`) are drawn as far as the river they divide was: below a drawn
+  // river's split every course to its end carries a share of it, drawn down to DELTA_MIN of the threshold.
+  const delta = new Uint8Array(n);
+  if (rcv2) {
+    for (let k = count - 1; k >= 0; k--) {
+      const i = order[k];
+      if ((big[i] && rcv2[i] >= 0) || delta[i]) { if (rcv[i] >= 0) delta[rcv[i]] = 1; if (rcv2[i] >= 0) delta[rcv2[i]] = 1; }
+    }
+    for (let i = 0; i < n; i++) if (delta[i] && !big[i] && Q[i] >= DELTA_MIN * qmin && course(i)) big[i] = 2;
+  }
   // Each cell's largest and second-largest big donors.
   const d1 = new Int32Array(n).fill(-1), d2 = new Int32Array(n).fill(-1);
   const donors = () => {
@@ -94,10 +107,10 @@ export function traceRivers(grid, land, drawn = null, Q12 = null, qmin = RIVER_M
   for (let i = 0; i < n; i++) if (!keep[i]) big[i] = 0;
   donors();
   // Nodes: confluences whose second inflow is comparable to the first. A distributary (`rcv2`, src/engine/lakes.js)
-  // starts a river of its own at its first cell, drawn from where it leaves its river (`split`).
-  const node = new Uint8Array(n), split = new Int32Array(n).fill(-1);
+  // starts a river of its own at its first cell, a node, joined to the river it leaves by a short line (`links`).
+  const node = new Uint8Array(n), links = [];
   for (let j = 0; j < n; j++) if (d2[j] >= 0 && Q[d2[j]] >= NODE * Q[d1[j]]) node[j] = 1;
-  if (rcv2) for (let s = 0; s < n; s++) { const h = rcv2[s]; if (h >= 0 && big[s] && big[h]) { node[h] = 1; split[h] = s; } }
+  if (rcv2) for (let s = 0; s < n; s++) { const h = rcv2[s]; if (h >= 0 && big[s] && big[h]) { node[h] = 1; links.push(s); } }
   // Chains: start where no big river flows in, or at a node; follow the largest donor's links
   // downstream to the sea, a lake, a node, or a larger river.
   const chainOf = new Int32Array(n).fill(-1), chains = [];
@@ -105,9 +118,8 @@ export function traceRivers(grid, land, drawn = null, Q12 = null, qmin = RIVER_M
     if (!big[h] || (d1[h] >= 0 && !node[h])) continue;
     const cells = [];
     let i = h, end = -1, atNode = false, mouth = null, into = -1, from = -1;
-    // A source below a lake leaves it: the lake's cell that drains here (the largest); a distributary its river's.
-    if (split[h] >= 0) from = split[h];
-    else if (d1[h] < 0) for (let t = grid.nbrOff[h], e = grid.nbrOff[h + 1]; t < e; t++) {
+    // A source below a lake leaves it: the lake's cell that drains here (the largest).
+    if (d1[h] < 0 && !node[h]) for (let t = grid.nbrOff[h], e = grid.nbrOff[h + 1]; t < e; t++) {
       const d = grid.nbr[t];
       if (rcv[d] === h && isLake(d) && (from < 0 || Q[d] > Q[from])) from = d;
     }
@@ -127,11 +139,20 @@ export function traceRivers(grid, land, drawn = null, Q12 = null, qmin = RIVER_M
       if (d1[j] !== i) { end = j; break; }          // a tributary: it ends on the larger river
       i = j;
     }
-    chains.push({ cells, end, atNode, mouth, into, from, q: Q[cells[cells.length - 1]], branch: split[h] >= 0 });
+    chains.push({ cells, end, atNode, mouth, into, from, q: Q[cells[cells.length - 1]] });
   }
-  // Smooth the larger rivers first, then move each tributary's end onto its river's course (a
-  // node's point is the node's cell, which every line meeting there holds as its end).
-  const byQ = chains.map((_, k) => k).sort((a, b) => chains[b].q - chains[a].q);
+  // Smooth each river before those that end on it (downstream first: by discharge alone, a river that
+  // loses water to its floods or a distributary came after its tributaries, which then kept their
+  // unsmoothed ends), then move each tributary's end onto its river's course (a node's point is the
+  // node's cell, which every line meeting there holds as its end).
+  const depth = new Int32Array(chains.length).fill(-1);
+  const dep = k => {
+    if (depth[k] >= 0) return depth[k];
+    depth[k] = 0;   // a guard: a loop counts from here
+    const c = chains[k], s = c.end >= 0 && !c.atNode ? chainOf[c.end] : -1;
+    return (depth[k] = s >= 0 && s !== k ? dep(s) + 1 : 0);
+  };
+  const byQ = chains.map((_, k) => k).sort((a, b) => dep(a) - dep(b) || chains[b].q - chains[a].q);
   const relaxes = Math.round(4 * Math.sqrt(n / 40962)), cuts = Math.max(1, Math.round(3 - Math.log2(n / 40962) / 2));
   const out = new Array(chains.length);
   for (const k of byQ) {
@@ -147,22 +168,36 @@ export function traceRivers(grid, land, drawn = null, Q12 = null, qmin = RIVER_M
     if (W.length < 2) continue;
     // Corner-cut three times at level 6 (~14 km apart), twice at level 7 (its points start twice as close).
     const line = smooth(relax({ P, W, M }, relaxes), cuts);
-    // A tributary's end, and a distributary's start, on its river's smoothed course.
-    const onto = (stem, m) => {
-      let best = 0, bd = -2;
-      for (let q = 0; q < stem.W.length; q++) {
-        const d = stem.P[3 * q] * line.P[3 * m] + stem.P[3 * q + 1] * line.P[3 * m + 1] + stem.P[3 * q + 2] * line.P[3 * m + 2];
-        if (d > bd) { bd = d; best = q; }
-      }
-      line.P[3 * m] = stem.P[3 * best]; line.P[3 * m + 1] = stem.P[3 * best + 1]; line.P[3 * m + 2] = stem.P[3 * best + 2];
-    };
-    if (c.end >= 0 && !c.atNode && out[chainOf[c.end]]) onto(out[chainOf[c.end]], line.W.length - 1);
-    if (c.branch && out[chainOf[c.from]]) onto(out[chainOf[c.from]], 0);
+    // A tributary's end on its river's smoothed course.
+    if (c.end >= 0 && !c.atNode && out[chainOf[c.end]]) onto(out[chainOf[c.end]], line, line.W.length - 1);
     line.plate = land.tec.owner[c.cells[0]];
     line.cells = Int32Array.from(c.cells);   // the chain's cells, source (or node) to mouth (the year's anomaly reads them)
+    if (c.cells.some(i => big[i] === 2)) line.minW = DELTA_MIN * qmin;   // a delta's channel: drawn below the threshold
     out[k] = line;
   }
+  // Each distributary's link: from its river's smoothed course at the cell it splits from to its own first cell
+  // (a node, where its line and any inflows meet), carrying the split's share.
+  for (const s of links) {
+    const stem = out[chainOf[s]], h = rcv2[s], f = rt.split[s];
+    if (!stem || !out[chainOf[h]]) continue;
+    const P = Float32Array.from([pos[3 * s], pos[3 * s + 1], pos[3 * s + 2], pos[3 * h], pos[3 * h + 1], pos[3 * h + 2]]);
+    const W = Float32Array.from([f * Q[s], f * Q[s]]), M = new Float32Array(24);
+    for (let k = 0; k < 12; k++) M[k] = M[12 + k] = f * (Q12 ? Q12[12 * s + k] : Q[s]);
+    const line = { P, W, M, plate: land.tec.owner[s], cells: Int32Array.from([s, h]), minW: DELTA_MIN * qmin };
+    onto(stem, line, 0);
+    out.push(line);
+  }
   return out.filter(Boolean);
+}
+
+/** Move point m of `line` onto the nearest point of `stem` (its smoothed course). */
+function onto(stem, line, m) {
+  let best = 0, bd = -2;
+  for (let q = 0; q < stem.W.length; q++) {
+    const d = stem.P[3 * q] * line.P[3 * m] + stem.P[3 * q + 1] * line.P[3 * m + 1] + stem.P[3 * q + 2] * line.P[3 * m + 2];
+    if (d > bd) { bd = d; best = q; }
+  }
+  line.P[3 * m] = stem.P[3 * best]; line.P[3 * m + 1] = stem.P[3 * best + 1]; line.P[3 * m + 2] = stem.P[3 * best + 2];
 }
 
 /** Each inner point pulled halfway toward its neighbours' mean, `passes` times; the ends held. */

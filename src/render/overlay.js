@@ -136,7 +136,8 @@ const RIVER_BUCKETS = 6;
  * The discharge drawn at point k: the year's mean, or at a slow dial (`month`: the
  * month's index and the share into the next) that month's. In its month a river is dry
  * under a tenth of its own mean (and 450 m³/s): a dotted bed. At the year's mean,
- * rivers under the drawing threshold (those that run only in their wet season) hide.
+ * rivers under the drawing threshold (those that run only in their wet season) hide, a delta's
+ * channels under their own (`minW`, src/render/rivers.js).
  */
 const isDry = (river, k, w) => w < 0.1 * river.W[k] && w < 0.3 * RIVER_MIN;
 function riverW(river, k, month) {
@@ -210,7 +211,7 @@ function drawRivers(ctx, cx, cy, r, camera, rivers, color, alpha, month = null) 
       const cut = vis && pv ? (river.wet ? dryPart(river.wet[k - 1], river.wet[k]) : [0, 1]) : null;
       if (cut) {
         const w = riverW(river, k, month), x0 = px + cut[0] * (x - px), y0 = py + cut[0] * (y - py), x1 = px + cut[1] * (x - px), y1 = py + cut[1] * (y - py);
-        if (month ? isDry(river, k, w) : w < RIVER_MIN * 0.999) { if (month) { dry.moveTo(x0, y0); dry.lineTo(x1, y1); } }
+        if (month ? isDry(river, k, w) : w < (river.minW || RIVER_MIN) * 0.999) { if (month) { dry.moveTo(x0, y0); dry.lineTo(x1, y1); } }
         else { const b = paths[riverBucket(w)]; b.moveTo(x0, y0); b.lineTo(x1, y1); }
       }
       px = x; py = y; pv = vis;
@@ -249,7 +250,7 @@ function drawRivers(ctx, cx, cy, r, camera, rivers, color, alpha, month = null) 
       const a = k > 0 ? Math.round(32 * Math.max(A[k - 1], A[k])) / 32 : 0;
       const cut = vis && pv && a > 0 ? (river.wet ? dryPart(river.wet[k - 1], river.wet[k]) : [0, 1]) : null;
       if (cut) {
-        const w = riverW(river, k, month), dryNow = month ? isDry(river, k, w) : w < RIVER_MIN * 0.999;
+        const w = riverW(river, k, month), dryNow = month ? isDry(river, k, w) : w < (river.minW || RIVER_MIN) * 0.999;
         if (!dryNow || month) {
           const b = dryNow ? -1 : riverBucket(w);
           if (b !== pb || a !== pa) { flush(); path = new Path2D(); pb = b; pa = a; }
