@@ -106,7 +106,7 @@ Each layer's form, grid, step and constants, and the calibration targets. Each s
 
 ## Calibration targets
 
-Climate: today's Earth, level 6, tuned by `tools/earth/tune.mjs`, scored by `climate-score.mjs`. People: the `earth` seed, `tools/people/earth-score.mjs`. Other tools named; SS is `states-survey.mjs`; 32 means medians of thirty-two draws after the Culture map's drift field (2026-11-29, cache v26), 4 of four draws after the archaics' trickle (2026-11-30), R2 the people's round 2 (eight draws). The people's score is a guide, not a target.
+Climate: today's Earth, level 6, tuned by `tools/earth/tune.mjs`, scored by `climate-score.mjs`. People: the `earth` seed, `tools/people/earth-score.mjs`. Other tools named; SS is `states-survey.mjs`; 32 means medians of thirty-two draws after the Culture map's drift field (2026-11-29, cache v26), 4 of four draws after the archaics' trickle (2026-11-30), S the states batch's release (four draws, 2026-12-01: states at the economy's pace, supply, machines as arms, Z_AI 10.2), R2 the people's round 2 (eight draws). The people's score is a guide, not a target.
 
 | Target | Model | Observed |
 |---|---|---|
@@ -131,15 +131,15 @@ Climate: today's Earth, level 6, tuned by `tools/earth/tune.mjs`, scored by `cli
 | Tidal dissipation (the page) | ~4.8 TW | ~3.7 TW |
 | Dust emission; lifetime (`tools/dust-check.mjs`) | ~1,600 Tg/yr; ~2 days | |
 | Lake production: Caspian, Great Lakes, Baikal | ~100, ~100, ~70 g C m⁻² yr⁻¹ | 50–110, 50–250, 75–120 |
-| People's score at early takeoff, Σ share × \|ln(model/observed)\|, 32 | ~1.22: Asia ~27%, Africa ~32%, Americas ~18%, Europe ~3%, Oceania ~7%; India's ~3.1% the most of it | shares of ~2023 |
-| Early takeoff; the dial (the singularity), 32 | takeoff ~271 yr after industry, ~5 yr before the dial; the dial ~28 yr after 6 billion (2027.3 by 1999's; draws 2021–2035), 2035 with industry at 1760, ~8.7 B. Sparks: China 11, West Africa 6, the Congo 4, the Highveld 3, Australia 2, Southeast Asia 2; the Amur, Borneo, the central African savanna and North America 1 each | late 2027 by 6 billion, ~8.3 B (a9's); industry ~265 yr before takeoff |
-| Years between 1, 1.5, 2, 3, 4, 5, 6 billion; industry to 1 billion | 43, 19, 22, 15, 12, 11; 126 | 86, 37, 33, 14, 13, 12 (UN, Census Bureau; from memory); ~44 |
-| Agrarian, 32 (arrivals 4), kyr before takeoff: reach Europe (outnumbering archaics), Sahul, Americas; first fields; first state; people at 10,000 BCE, 1 CE, 1500 | 67, 47, 25; 14.3; 8.4; 21, 177, 512 M | ~45, 47–65, ≥21–23; ~11.4 (Fertile Crescent); ~5.45 (Uruk); 1–10, 170–255, 425–503 M (McEvedy and Jones to HYDE 3.3) |
-| Largest state's share at industry; states at takeoff | ~8% (37 effective); ~33 effective, largest ~11% | ~⅓ (the Qing) |
-| Industrial era, 32, industry at 1760: people (B), income a person (sy = $400 1990 GK$), richest/poorest region, under unlike rulers (likeness < 0.5) | 1870: 0.90, 1.9, 3.4×, 15%; 1913: 1.24, 3.2, 6.0×, 13%; 1950: 2.15, 5.2, 6.9×, 10%; 1973: 3.30, 8.2, 7.2×, 9%; 2000: 5.28, 12.7, 7.1×, 8% | 1.27, 2.19, 4.9× (US/Africa); 1.79, 3.81, 8.3×, ~31% in dependencies (Eloranta and Harrison); 2.52, 5.28, 10.7×; 3.92, 10.2, 11.8×; 6.07, 15.0, 19.2× (Maddison 2003) |
-| Lead changes, last 5 kyr before industry (SS) | ~21 | ~15–20 |
-| Great state's median life, ≥ 2% of people at peak (SS) | ~333 yr | ~200–500 |
-| Secession (SS): successors 1 kyr before industry; decolonization waves (count, median year): settler colonies, nations; effective states at takeoff | ~17; ~10, ~1970; ~70, ~1947; ~23 | ~1776–1825; ~1945–75; ~14 |
+| People's score at early takeoff, Σ share × \|ln(model/observed)\|, S | 1.15 ± 0.28: Asia 30%, Africa 33%, Americas 14%, Europe 3%, Oceania 7% (32: ~1.22; India's ~3.1% the most of it) | shares of ~2023 |
+| Early takeoff; the dial (the singularity), S | takeoff ~285 yr after industry, ~4.4 yr before the dial; the dial ~27 yr after 6 billion (2026.4 by 1999's), 2049 with industry at 1760 (draws 1956–2129), ~8.7 B. Sparks (32): China 11, West Africa 6, the Congo 4, the Highveld 3, Australia 2, Southeast Asia 2; the Amur, Borneo, the central African savanna and North America 1 each | late 2027 by 6 billion, ~8.3 B (a9's); industry ~265 yr before takeoff |
+| Years between 1, 1.5, 2, 3, 4, 5, 6 billion; industry to 1 billion, S | 37, 19, 21, 14, 11, 11; 152 | 86, 37, 33, 14, 13, 12 (UN, Census Bureau; from memory); ~44 |
+| Agrarian, S, kyr before takeoff: reach Europe (outnumbering archaics), Sahul, Americas; first fields; first state; people at 10,000 BCE, 1 CE, 1500 | 67, 47, 24; 14.2; 7.1; 23, 173, 415 M | ~45, 47–65, ≥21–23; ~11.4 (Fertile Crescent); ~5.45 (Uruk); 1–10, 170–255, 425–503 M (McEvedy and Jones to HYDE 3.3) |
+| Largest state's share at industry; states at takeoff, S | 8% (23.6 effective); 25.7 effective, largest 11% | ~⅓ (the Qing) |
+| Industrial era, S, industry at 1760: people (B), income a person (sy = $400 1990 GK$), richest/poorest region, under unlike rulers (likeness < 0.5) | 1870: 0.81, 2.0, 3.7×, 15%; 1913: 1.01, 3.7, 4.2×, 11%; 1950: 1.52, 4.7, 5.7×, 10%; 1973: 2.27, 5.6, 5.8×, 8%; 2000: 3.94, 8.7, 6.6×, 7% (32 before the batch: 0.90, 1.24, 2.15, 3.30, 5.28 B) | 1.27, 2.19, 4.9× (US/Africa); 1.79, 3.81, 8.3×, ~31% in dependencies (Eloranta and Harrison); 2.52, 5.28, 10.7×; 3.92, 10.2, 11.8×; 6.07, 15.0, 19.2× (Maddison 2003) |
+| Lead changes, last 5 kyr before industry (SS, S) | 22 | ~15–20 |
+| Great state's median life, ≥ 2% of people at peak (SS, S) | 356 yr | ~200–500 |
+| Secession (SS, S): successors 1 kyr before industry; decolonization waves (count, median year): settler colonies, nations; effective states at takeoff | 24; 7, 1899; 90, 1935; 28 | ~1776–1825; ~1945–75; ~14 |
 | Classes 1 kyr before industry (SS): elite share, two-class Gini (a floor) | herders 1.9%, 0.12; fishers 1.2%, 0.07; farmers 4.3%, 0.26; city 2.3%, 0.14 | wealth Gini: pastoralists ~0.42, farmers ~0.48 (Borgerhoff Mulder and others 2009; from memory) |
 | At 1 CE, 1500, 1820, 1913, 1980 (SS): cities' share; world two-class Gini (a floor); top decile's income, world and industrial places (1913, 1980) | 7.5, 10.1, 10.1, 10.2, 21.0%; 0.29, 0.33, 0.25, 0.46, 0.45; 34, 38, 29, 38, 40%; 36, 40% | agrarian empires' cities ~5–10%; Gini ~0.5 in 1820, ~0.65 late 20th century (Bourguignon and Morrisson 2002); top decile ~35–50% (Piketty, WID); from memory |
 | Capital at 1913, 1980 (SS): K/Y, saving rate, railways' built share | 2.82, 3.13; 27, 28%; 13, 29% | K/Y ~3–4 (from memory) |

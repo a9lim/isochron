@@ -128,7 +128,7 @@ export const EARTH_CYCLES = {
 };
 // Today's Earth's People scenario (a9): its first people come at this time on the orbit (kyr from 1950), so the
 // median draw's dial falls in late 2027 (the span to it from the first people, four draws' median: docs/MODEL.md).
-export const EARTH_PEOPLE_EPOCH = -217.7;
+export const EARTH_PEOPLE_EPOCH = -216.2;
 
 export class OrbitCycles {
   /** `cycles`: fixed terms (EARTH_CYCLES) in place of the seeded ones; `epoch` (kyr) the orbit's time at the sim's year 0. */

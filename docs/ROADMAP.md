@@ -34,7 +34,7 @@ Assimilation is now a trickle (R_ASSIM 2×10⁻⁵: ~2% of the people come from 
 
 ## States and the race (2026-11-30)
 
-a9's four, one batch before the game, recalibrated at its end (branch `states-batch`):
+a9's four, one batch before the game; landed and deployed 2026-12-01 (Z_AI 10.2: the dial 2026.4 by the people's 6 billion, 8.7 B; four draws), the race still a dead heat and the industrial era slow on its own calendar (`docs/CALIBRATION.md`):
 
 1. **The race**: states step with the people, at most daily (one state step fell between takeoff and the dial before); the leak slows as AI does the research (× 1 − its share of research's output: a9); the machines' work counts in arms (`K_MACH`); each group's AI research makes its share of the world's algorithmic advance again in its labs (`dF`: self-improvement by group, where it had been the world's alone), so a lead compounds where the leak and closure let it; the border norm binds as far as the rest could deter the gainer.
 2. **Supply** (`Polities.supply`): a state's arms and projection count as far as its holdings link them to its capital (land, short crossings, the open sea as it sails or steams). Before, inland pieces cut off by other states' land held 0.6–1.5% of the held people in the industrial era, single pieces tens of millions thousands of km from their capitals.
