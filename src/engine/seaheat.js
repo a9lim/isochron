@@ -70,7 +70,7 @@ export const SEAHEAT = {
   // 50–60° S (Earth's ~0.15, from memory) while the trades' was Earth's.
   GUST: 6, GUST_LAT: [10, 30],   // Earth (tuned with EKMAN, SURF and the equator's upwelling)
   MAX: 40,               // Sv: the overturning at most, per hemisphere's channel
-  SWEEPS: 96, TOL: 1e-3, // the water's sweeps at most, until no cell's θ moves by TOL (K)
+  SWEEPS: 64, TOL: 5e-3, // the water's sweeps at most, until no cell's θ moves by TOL (K)
 };
 
 const R = 6.371e6, SV = 1e6;
@@ -374,14 +374,20 @@ export class SeaHeat {
     // at 50–55° S, over the current but north of Drake Passage's own latitudes), the stress on its sea.
     const ek = { S: 0, N: 0 }, lf = c.landFracC, inBand = new Uint8Array(180);
     for (let b = 0; b < 180; b++) if (this.open[b]) for (let d = -C.CHANNEL; d <= C.CHANNEL; d++) { const k = b + d; if (k >= 0 && k < 180 && (k < 90) === (b < 90)) inBand[k] = 1; }
+    const circleIdx = this._circleIdx || (this._circleIdx = new Array(180));
     let guess = 0;
     for (let b = 0; b < 180; b++) {
       if (!inBand[b]) continue;
       const la = (b + 0.5 - 90) * Math.PI / 180, cs = Math.cos(la), z = Math.sin(la), m = Math.max(16, Math.ceil(2 * Math.PI * cs / 0.01));
       const f = Math.abs(2 * CLIMATE.OMEGA * z);
       if (f < 1e-6) continue;
+      let idxB = circleIdx[b];
+      if (!idxB) {
+        idxB = circleIdx[b] = new Int32Array(m);
+        for (let k = 0; k < m; k++) { const lo = 2 * Math.PI * k / m; guess = nearest(cg, cs * Math.cos(lo), cs * Math.sin(lo), z, guess); idxB[k] = guess; }
+      }
       let s = 0;
-      for (let k = 0; k < m; k++) { const lo = 2 * Math.PI * k / m; guess = nearest(cg, cs * Math.cos(lo), cs * Math.sin(lo), z, guess); s += tc[guess] * (1 - lf[guess]); }
+      for (let k = 0; k < m; k++) { const g0 = idxB[k]; s += tc[g0] * (1 - lf[g0]); }
       const M = 2 * Math.PI * R * cs * (s / m) / (C.RHO_W * f) / SV, h = z < 0 ? 'S' : 'N';
       ek[h] = Math.max(ek[h], M);
     }

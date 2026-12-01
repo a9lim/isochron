@@ -284,8 +284,8 @@ export class Aeolian {
   route() { const it = this.routeSteps(); while (!it.next().done); }
   *routeSteps() {
     const c = this.climate, n = this.n, alb = this.alb || (this.alb = shared(Float32Array, n));
-    for (let i = 0; i < n; i++) alb[i] = c.albedo(i, c.Tf[0][i]);
-    yield* this.dust.finishSteps(alb);
+    c.albedoMean(alb);
+    yield* this.dust.finishSteps(alb, true);
     yield;
     yield* this.effectsSteps();
   }

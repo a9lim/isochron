@@ -757,9 +757,22 @@ export function lakesKey(lakes) {
 /** Does region q spill over the year (more than a hundredth of what reaches it)? The year's memory decays toward closed, never to it. */
 const spills = (lakes, q) => lakes.regOutY[q] > 0.01 * lakes.regInY[q] && lakes.regOutY[q] > 0;
 
-export function drainage(grid, land, lakes, iceR = null) {
+const drainScratch = new WeakMap();
+function getDrainScratch(grid) {
+  let s = drainScratch.get(grid);
+  if (!s) {
+    const n = grid.n;
+    s = { cnt: new Int32Array(n + 1), need: new Uint8Array(n), fill: new Int32Array(n), don: new Int32Array(n), mark: new Int32Array(n).fill(-1) };
+    drainScratch.set(grid, s);
+  }
+  return s;
+}
+
+export function drainage(grid, land, lakes, iceR = null, out = null) {
   const n = grid.n, r = iceR ? iceR.r : land.r, nbrOff = grid.nbrOff, nbr = grid.nbr;
-  const rcv = Int32Array.from(r.rcv), pass = new Float32Array(n).fill(1), lake = new Uint8Array(n);
+  const rcv = out && out.rcv && out.rcv.length === n ? (out.rcv.set(r.rcv), out.rcv) : Int32Array.from(r.rcv);
+  const pass = out && out.pass && out.pass.length === n ? (out.pass.fill(1), out.pass) : new Float32Array(n).fill(1);
+  const lake = out && out.lake && out.lake.length === n ? (out.lake.fill(0), out.lake) : new Uint8Array(n);
   const key = lakesKey(lakes);
   if (lakes && lakes.built) {
     const reg = lakes.regOf, z = lakes.z, under = lakes.under, nr = lakes.nr;
@@ -768,37 +781,91 @@ export function drainage(grid, land, lakes, iceR = null) {
       closed[q] = spills(lakes, q) ? 0 : 1;
       f[q] = lakes.regInY[q] > 0 ? Math.min(1, lakes.regOutY[q] / lakes.regInY[q]) : 1;
     }
-    for (let i = 0; i < n; i++) {
-      const q = reg[i];
-      if (q < 0) continue;
-      if (under[i]) lake[i] = 1;
-      if (closed[q]) {
-        if (under[i]) { rcv[i] = -1; continue; }
-        let best = z[i], to = -1;
-        for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) { const j = nbr[t]; if (reg[j] === q && z[j] < best) { best = z[j]; to = j; } }
-        rcv[i] = to;
-      } else if (rcv[i] >= 0 && reg[rcv[i]] !== q) pass[i] = f[q];
+    const cells = lakes.regCells;
+    if (cells) {
+      for (let k = 0; k < cells.length; k++) {
+        const i = cells[k], q = reg[i];
+        if (under[i]) lake[i] = 1;
+        if (closed[q]) {
+          if (under[i]) { rcv[i] = -1; continue; }
+          let best = z[i], to = -1;
+          for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) { const j = nbr[t]; if (reg[j] === q && z[j] < best) { best = z[j]; to = j; } }
+          rcv[i] = to;
+        } else if (rcv[i] >= 0 && reg[rcv[i]] !== q) pass[i] = f[q];
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const q = reg[i];
+        if (q < 0) continue;
+        if (under[i]) lake[i] = 1;
+        if (closed[q]) {
+          if (under[i]) { rcv[i] = -1; continue; }
+          let best = z[i], to = -1;
+          for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) { const j = nbr[t]; if (reg[j] === q && z[j] < best) { best = z[j]; to = j; } }
+          rcv[i] = to;
+        } else if (rcv[i] >= 0 && reg[rcv[i]] !== q) pass[i] = f[q];
+      }
     }
   }
-  const { order, count } = drainOrder(n, rcv, null);
-  return { rcv, order, count, pass, lake, ice: iceR ? iceR.ice : null, key, rcv2: null, split: null, zf: r.zf };
+  const order = out && out.order && out.order.length === n ? out.order : new Int32Array(n);
+  const { count, activeFrom } = drainOrder(n, rcv, null, order, getDrainScratch(grid));
+  if (out) {
+    out.rcv = rcv; out.order = order; out.count = count; out.activeFrom = activeFrom;
+    out.pass = pass; out.lake = lake; out.ice = iceR ? iceR.ice : null; out.key = key;
+    out.rcv2 = null; out.split = null; out.zf = r.zf;
+    return out;
+  }
+  return { rcv, order, count, activeFrom, pass, lake, ice: iceR ? iceR.ice : null, key, rcv2: null, split: null, zf: r.zf };
 }
 
 /** Receivers before donors (each cell after every cell it drains to, `rcv` and `rcv2`): from the sinks and outlets. */
-function drainOrder(n, rcv, rcv2) {
-  const cnt = new Int32Array(n + 1), need = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    if (rcv[i] >= 0) { cnt[rcv[i] + 1]++; need[i]++; }
-    if (rcv2 && rcv2[i] >= 0) { cnt[rcv2[i] + 1]++; need[i]++; }
+function drainOrder(n, rcv, rcv2, order = new Int32Array(n), sc = null) {
+  const cnt = sc ? sc.cnt.fill(0) : new Int32Array(n + 1);
+  const need = sc ? sc.need.fill(0) : new Uint8Array(n);
+  if (rcv2) {
+    for (let i = 0; i < n; i++) {
+      const r1 = rcv[i], r2 = rcv2[i];
+      if (r1 >= 0) { cnt[r1 + 1]++; need[i] = r2 >= 0 ? 2 : 1; }
+      if (r2 >= 0) { cnt[r2 + 1]++; if (r1 < 0) need[i] = 1; }
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const r1 = rcv[i];
+      if (r1 >= 0) { cnt[r1 + 1]++; need[i] = 1; }
+    }
   }
   for (let i = 0; i < n; i++) cnt[i + 1] += cnt[i];
-  const don = new Int32Array(cnt[n]), fill = cnt.slice(0, n);
-  for (let i = 0; i < n; i++) { if (rcv[i] >= 0) don[fill[rcv[i]]++] = i; if (rcv2 && rcv2[i] >= 0) don[fill[rcv2[i]]++] = i; }
-  const order = new Int32Array(n);
-  let head = 0, tail = 0;
-  for (let i = 0; i < n; i++) if (!need[i]) order[tail++] = i;
-  while (head < tail) { const c = order[head++]; for (let t = cnt[c]; t < cnt[c + 1]; t++) if (--need[don[t]] === 0) order[tail++] = don[t]; }
-  return { order, count: tail };
+  const tot = cnt[n];
+  let don;
+  if (sc) {
+    if (sc.don.length < tot) sc.don = new Int32Array(Math.max(tot, n));
+    don = sc.don;
+  } else don = new Int32Array(tot);
+  const fill = sc ? sc.fill : new Int32Array(n);
+  for (let i = 0; i < n; i++) fill[i] = cnt[i];
+  if (rcv2) {
+    for (let i = 0; i < n; i++) {
+      const r1 = rcv[i], r2 = rcv2[i];
+      if (r1 >= 0) don[fill[r1]++] = i;
+      if (r2 >= 0) don[fill[r2]++] = i;
+    }
+  } else {
+    for (let i = 0; i < n; i++) { const r1 = rcv[i]; if (r1 >= 0) don[fill[r1]++] = i; }
+  }
+  // Place isolated sinks (open ocean: no receiver and no donors) first without pushing them through the BFS.
+  let tail = 0;
+  for (let i = 0; i < n; i++) if (!need[i] && cnt[i] === cnt[i + 1]) order[tail++] = i;
+  const activeFrom = tail;
+  let head = tail;
+  for (let i = 0; i < n; i++) if (!need[i] && cnt[i] < cnt[i + 1]) order[tail++] = i;
+  while (head < tail) {
+    const c = order[head++];
+    for (let t = cnt[c], e = cnt[c + 1]; t < e; t++) {
+      const d = don[t];
+      if (--need[d] === 0) order[tail++] = d;
+    }
+  }
+  return { order, count: tail, activeFrom };
 }
 
 /**
@@ -813,30 +880,42 @@ function drainOrder(n, rcv, rcv2) {
  */
 export const DELTAS = { Q: 1000, R: 0.5 };
 export function distributaries(grid, lakes, rt, Qy, sea) {
-  const n = grid.n, { nbrOff, nbr, dist } = grid, rcv = rt.rcv, z = lakes.z, D = DELTAS;
-  const rcv2 = new Int32Array(n).fill(-1), split = new Float32Array(n), mark = new Int32Array(n).fill(-1);
+  const n = grid.n, { nbrOff, nbr, dist } = grid, rcv = rt.rcv, z = lakes.z, D = DELTAS, regOf = lakes.regOf, ice = rt.ice;
+  const sc = getDrainScratch(grid);
+  const rcv2 = rt._rcv2 && rt._rcv2.length === n ? (rt._rcv2.fill(-1), rt._rcv2) : (rt._rcv2 = new Int32Array(n).fill(-1));
+  const split = rt._split && rt._split.length === n ? (rt._split.fill(0), rt._split) : (rt._split = new Float32Array(n));
+  const mark = sc.mark;
+  let markStamp = sc.markStamp || 0;
+  if (markStamp + n + 2 >= 2e9) { mark.fill(-1); markStamp = 0; }
   let count = 0;
-  for (let i = 0; i < n; i++) {
-    const r1 = rcv[i];
-    if (r1 < 0 || sea[i] || lakes.regOf[i] >= 0 || (rt.ice && rt.ice[i]) || !(Qy[i] >= D.Q)) continue;
+  const order = rt.order, from = rt.activeFrom || 0, to = rt.count;
+  for (let k = from; k < to; k++) {
+    const i = order[k], r1 = rcv[i];
+    if (r1 < 0 || sea[i] || !(Qy[i] >= D.Q) || regOf[i] >= 0 || (ice && ice[i])) continue;
     let s1 = 0;
-    for (let t = nbrOff[i]; t < nbrOff[i + 1]; t++) if (nbr[t] === r1) s1 = Math.max(1e-9, (z[i] - z[r1]) / dist[t]);
+    for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) if (nbr[t] === r1) { s1 = Math.max(1e-9, (z[i] - z[r1]) / dist[t]); break; }
     // The main course downstream, to its end.
-    for (let x = r1; x >= 0 && mark[x] !== i; x = rcv[x]) mark[x] = i;
+    const st = ++markStamp;
+    for (let x = r1; x >= 0 && mark[x] !== st; x = rcv[x]) mark[x] = st;
     let best = -1, bs = 0;
-    for (let t = nbrOff[i]; t < nbrOff[i + 1]; t++) {
+    for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
       const j = nbr[t];
-      if (j === r1 || sea[j] || lakes.regOf[j] >= 0 || (rt.ice && rt.ice[j]) || mark[j] === i) continue;
+      if (j === r1 || sea[j] || regOf[j] >= 0 || (ice && ice[j]) || mark[j] === st) continue;
       const sj = (z[i] - z[j]) / dist[t];
       if (!(sj >= D.R * s1) || sj <= bs) continue;
       // Its own course never meets the main one's (nor comes back through this cell) to its end.
       let x = j, apart = true;
-      for (let h = 0; x >= 0 && h <= n; h++, x = rcv[x]) if (mark[x] === i || x === i) { apart = false; break; }
+      for (let h = 0; x >= 0 && h <= n; h++, x = rcv[x]) if (mark[x] === st || x === i) { apart = false; break; }
       if (apart) { best = j; bs = sj; }
     }
     if (best < 0) continue;
     rcv2[i] = best; split[i] = Math.min(0.5, bs / (s1 + bs)); count++;
   }
-  Object.assign(rt, drainOrder(n, rcv, rcv2), { rcv2, split, splits: count });
+  sc.markStamp = markStamp;
+  if (count > 0) {
+    const ord = drainOrder(n, rcv, rcv2, rt.order, sc);
+    rt.order = ord.order; rt.count = ord.count; rt.activeFrom = ord.activeFrom;
+  }
+  rt.rcv2 = rcv2; rt.split = split; rt.splits = count;
   return rt;
 }

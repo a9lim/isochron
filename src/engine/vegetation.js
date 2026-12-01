@@ -73,6 +73,7 @@
 // and the cover re-makes itself in centuries.
 
 import { shared } from './shared.js';
+import { fastExpNeg, fastSig, fastPartialG } from './fastmath.js';
 export const VEG = {
   F_MAX: 0.95, G_MIN: 800,          // VECODE: the most trees can cover; degree-days (above 0 °C) trees need
   G_TREE: 400,                      // degree-days past G_MIN over which trees reach F_MAX (c = −1/G_TREE)
@@ -113,7 +114,7 @@ function PhiN(x, ph = phiN(x)) {
   const d = ph * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
   return x >= 0 ? 1 - d : d;
 }
-const sigmoid = x => 1 / (1 + Math.exp(-x));
+const sigmoid = fastSig;
 
 /** Growing degree-days above `base` from twelve monthly means (°C), the days spread normally by sigma. */
 export function gdd(tm, base = 0, sigma = VEG.SIGMA) {
@@ -123,10 +124,7 @@ export function gdd(tm, base = 0, sigma = VEG.SIGMA) {
     for (let m = 0; m < 12; m++) {
       const mu = tm[m] - base;
       if (mu >= lim) s += mu;
-      else if (mu > -lim) {
-        const x = mu * invS, ph = phiN(x);
-        s += sigma * ph + mu * PhiN(x, ph);
-      }
+      else if (mu > -lim) s += sigma * fastPartialG(mu * invS);
     }
   } else {
     for (let m = 0; m < 12; m++) { const mu = tm[m] - base; if (mu > 0) s += mu; }
@@ -136,7 +134,7 @@ export function gdd(tm, base = 0, sigma = VEG.SIGMA) {
 
 /** Lieth's Miami model: NPP in g of dry matter per m² a year, the lesser of temperature's and rain's limits. */
 export function miami(T, P) {
-  return Math.min(3000 / (1 + Math.exp(1.315 - 0.119 * T)), 3000 * (1 - Math.exp(-0.000664 * Math.max(0, P))));
+  return Math.min(3000 * fastSig(0.119 * T - 1.315), 3000 * (1 - fastExpNeg(0.000664 * Math.max(0, P))));
 }
 
 /** NPP per m² of vegetation, kg C a year (dry matter 45% carbon), with CO₂ fertilization. */
@@ -177,9 +175,7 @@ export function dryMonths(p12, t12, o = 0) {
     if (zp < -12) continue;
     const zt = (t12[o + m] - tDry) * invWt;
     if (zt < -12) continue;
-    const sp = zp > 12 ? 1 : 1 / (1 + Math.exp(-zp));
-    const st = zt > 12 ? 1 : 1 / (1 + Math.exp(-zt));
-    d += sp * st;
+    d += fastSig(zp) * fastSig(zt);
   }
   return d;
 }

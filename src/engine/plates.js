@@ -371,7 +371,7 @@ export class Tectonics {
 
   async stepAsync(dt) {
     const k = this.substeps(dt);
-    for (let s = 0; s < k; s++) await this.stepOnceAsync(dt / k);
+    for (let s = 0; s < k; s++) await this.stepOnceAsync(dt / k, s === k - 1);
   }
 
   stepOnce(dt) {
@@ -545,7 +545,7 @@ export class Tectonics {
    * initiation (the memories are read down first where those need them), and a
    * plate's stray pieces passed on (resolveFragments).
    */
-  async stepOnceAsync(dt) {
+  async stepOnceAsync(dt, finalSub = true) {
     const t1 = this.t + dt;
     this.rotate(dt);
     const r = await this.gpu.step(dt, t1);
@@ -563,10 +563,10 @@ export class Tectonics {
     c.opened += r.open * dt / cell; c.closed += r.close * dt / cell;
     this.t = t1;
     // The trenches where the plates now close (the GPU's step stood the crust on the last step's), and the mantle they feed.
-    this.trenches(true);
+    if (finalSub) this.trenches(true);
     if (this.mantle) this.mantle.step(dt, true);
-    // The GPU's level fills every basin below it; the ocean's is the CPU's (solveSea).
-    if (this.water > 0) this.solveSea();
+    // The GPU's level fills every basin below it; the ocean's is the CPU's (solveSea) on the final substep.
+    if (finalSub && this.water > 0) this.solveSea();
     this.exchangeWater(dt);
     const T = r.T;
     for (let a = 0; a < np; a++) {
@@ -858,76 +858,103 @@ export class Tectonics {
    */
   trenches(patch = false) {
     const g = this.grid, n = g.n, pos = g.pos, nbrOff = g.nbrOff, nbr = g.nbr, owner = this.owner, plates = this.plates, R = EARTH_RADIUS_KM;
-    const s = this.trenchScratch && this.trenchScratch.n === n ? this.trenchScratch : (this.trenchScratch = { n, x: new Float64Array(n), w0: new Float64Array(n), a: new Float64Array(n), heap: new TrenchHeap(n) });
+    const s = this.trenchScratch && this.trenchScratch.n === n
+      ? this.trenchScratch
+      : (this.trenchScratch = { n, x: new Float64Array(n).fill(Infinity), w0: new Float64Array(n), a: new Float64Array(n), heap: new TrenchHeap(n), dirty: new Int32Array(n), nDirty: 0, mark: new Uint8Array(n), fDirty: new Int32Array(n), nFDirty: 0 });
     const x = s.x, w0 = s.w0, al = s.a, tr = this.trench, [v0, v1] = PARAMS.TRENCH_V, flux = this.trenchFlux;
-    x.fill(Infinity); flux.fill(0);
+    const dirty = s.dirty, mark = s.mark, fDirty = s.fDirty, elev = this.elev;
+    // Clear only cells touched on the previous call.
+    for (let k = 0; k < s.nFDirty; k++) flux[fDirty[k]] = 0;
+    s.nFDirty = 0;
+    for (let k = 0; k < s.nDirty; k++) {
+      const i = dirty[k];
+      x[i] = Infinity; mark[i] = 0;
+      if (tr[i] !== 0) { if (patch) elev[i] -= tr[i]; tr[i] = 0; }
+    }
+    let nDirty = 0, nFDirty = 0;
     const heap = s.heap;
     heap.n = 0;
+    const phi = this.phi, tan = g.tan, dist = g.dist, ell = g.ell, tf = this.tf, tNow = this.t;
+    const trDepth = PARAMS.TRENCH, trAlpha = PARAMS.TRENCH_ALPHA, slabClose = PARAMS.SLAB_CLOSING;
+    const invV = 1 / (v1 - v0);
     for (let i = 0; i < n; i++) {
-      if (this.phi[i] >= CONTINENTAL) continue;
-      const a = owner[i];
-      let edge = false;   // (a cell inside its plate has no boundary to read: most are)
-      for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) if (owner[nbr[t]] !== a) { edge = true; break; }
+      if (phi[i] >= CONTINENTAL) continue;
+      const a = owner[i], o0 = nbrOff[i], o1 = nbrOff[i + 1];
+      let edge = false;
+      for (let t = o0; t < o1; t++) if (owner[nbr[t]] !== a) { edge = true; break; }
       if (!edge) continue;
       const wa = plates[a].w, xi = pos[3 * i], yi = pos[3 * i + 1], zi = pos[3 * i + 2], bi = this.buoyancyAt(i);
-      let best = 0, half = 0;
-      // Each other plate beside the cell: the boundary's normal toward it (the sum of the edges to it, as
-      // slabs hang), its relative motion closing across that, and whether this side is the denser.
-      for (let t0 = nbrOff[i], e = nbrOff[i + 1]; t0 < e; t0++) {
+      let best = 0, half = 0, fi = 0;
+      for (let t0 = o0; t0 < o1; t0++) {
         const b = owner[nbr[t0]];
         if (b === a) continue;
         let first = true;
-        for (let t = nbrOff[i]; t < t0; t++) if (owner[nbr[t]] === b) first = false;
+        for (let t = o0; t < t0; t++) if (owner[nbr[t]] === b) { first = false; break; }
         if (!first) continue;
         let nx = 0, ny = 0, nz = 0, top = -Infinity, dsum = 0, m = 0, len = 0;
-        for (let t = t0; t < e; t++) {
+        for (let t = t0; t < o1; t++) {
           const j = nbr[t];
           if (owner[j] !== b) continue;
-          nx += g.tan[3 * t]; ny += g.tan[3 * t + 1]; nz += g.tan[3 * t + 2];
-          top = Math.max(top, this.buoyancyAt(j)); dsum += g.dist[t]; m++; len += g.ell[t];
+          nx += tan[3 * t]; ny += tan[3 * t + 1]; nz += tan[3 * t + 2];
+          const bj = this.buoyancyAt(j);
+          if (bj > top) top = bj;
+          dsum += dist[t]; m++; len += ell[t];
         }
-        if (!(top > bi)) continue;   // this cell sinks only under the more buoyant side
-        const rn = Math.hypot(nx, ny, nz);
+        if (!(top > bi)) continue;
+        const rn = Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (!(rn > 0)) continue;
         const wb = plates[b].w, dx = wb[0] - wa[0], dy = wb[1] - wa[1], dz = wb[2] - wa[2];
         const vx = dy * zi - dz * yi, vy = dz * xi - dx * zi, vz = dx * yi - dy * xi;
-        const r = Math.hypot(vx, vy, vz), close = -(vx * nx + vy * ny + vz * nz) / rn;
-        if (!(close > PARAMS.SLAB_CLOSING * r)) continue;
-        flux[i] = Math.max(flux[i], close * len);
-        const u = Math.min(1, Math.max(0, (close * CM_PER_YR - v0) / (v1 - v0)));
+        const r = Math.sqrt(vx * vx + vy * vy + vz * vz), close = -(vx * nx + vy * ny + vz * nz) / rn;
+        if (!(close > slabClose * r)) continue;
+        const fl = close * len;
+        if (fl > fi) fi = fl;
+        const u = Math.min(1, Math.max(0, (close * CM_PER_YR - v0) * invV));
         const c = u * u * (3 - 2 * u);
         if (c > best) { best = c; half = 0.5 * dsum / m * R; }
       }
+      if (fi > 0) { flux[i] = fi; fDirty[nFDirty++] = i; }
       if (!(best > 0)) continue;
-      const age = Math.min(150, Math.max(0, this.t - this.tf[i]));
-      w0[i] = PARAMS.TRENCH * Math.sqrt(age / 100) * best;
-      al[i] = PARAMS.TRENCH_ALPHA * Math.pow(Math.max(age, 5) / 100, 3 / 8);
+      const age = Math.min(150, Math.max(0, tNow - tf[i]));
+      w0[i] = trDepth * Math.sqrt(age * 0.01) * best;
+      al[i] = trAlpha * Math.pow(Math.max(age, 5) * 0.01, 0.375);
       x[i] = half;
+      if (!mark[i]) { mark[i] = 1; dirty[nDirty++] = i; }
       heap.push(half, i);
     }
+    s.nFDirty = nFDirty;
     // Into the sinking plate, each cell from its nearest trench.
+    const twoPi = 2 * Math.PI;
     while (heap.n > 0) {
       const d = heap.k[0], i = heap.pop();
-      if (d > x[i] || d > 2 * Math.PI * al[i]) continue;
-      const oi = owner[i];
+      const lim = twoPi * al[i];
+      if (d > x[i] || d > lim) continue;
+      const oi = owner[i], w0i = w0[i], ali = al[i];
       for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
         const j = nbr[t];
         if (owner[j] !== oi) continue;
-        const dj = d + g.dist[t] * R;
-        if (dj < x[j]) { x[j] = dj; w0[j] = w0[i]; al[j] = al[i]; heap.push(dj, j); }
+        const dj = d + dist[t] * R;
+        if (dj < x[j] && dj <= lim) {
+          x[j] = dj; w0[j] = w0i; al[j] = ali;
+          if (!mark[j]) { mark[j] = 1; dirty[nDirty++] = j; }
+          heap.push(dj, j);
+        }
       }
     }
+    s.nDirty = nDirty;
     // Each cell's mean over its width (centred on x, from the trench side's edge at least at 0): F(u) = e^{−u}(sin u − cos u)/2.
-    const F = u => 0.5 * Math.exp(-u) * (Math.sin(u) - Math.cos(u));
-    const elev = this.elev, cell = Math.sqrt(4 * Math.PI / n) * R;
-    for (let i = 0; i < n; i++) {
-      let w = 0;
-      if (x[i] < Infinity && w0[i] > 0) {
-        const a = al[i], u0 = Math.max(0, x[i] - 0.5 * cell) / a, u1 = (x[i] + 0.5 * cell) / a;
-        w = u0 < 2 * Math.PI ? -w0[i] * (F(u1) - F(u0)) / (u1 - u0) : 0;
-      }
-      if (patch) elev[i] += w - tr[i];
+    const cell = Math.sqrt(4 * Math.PI / n) * R, halfCell = 0.5 * cell;
+    for (let k = 0; k < nDirty; k++) {
+      const i = dirty[k], w0i = w0[i];
+      if (!(w0i > 0)) continue;
+      const invA = 1 / al[i], xi = x[i];
+      const u0 = xi > halfCell ? (xi - halfCell) * invA : 0, u1 = (xi + halfCell) * invA;
+      if (u0 >= twoPi) continue;
+      const f0 = 0.5 * Math.exp(-u0) * (Math.sin(u0) - Math.cos(u0));
+      const f1 = 0.5 * Math.exp(-u1) * (Math.sin(u1) - Math.cos(u1));
+      const w = -w0i * (f1 - f0) / (u1 - u0);
       tr[i] = w;
+      if (patch) elev[i] += w;
     }
   }
 
@@ -950,7 +977,7 @@ export class Tectonics {
     prev.set(sea);
     const chan = seaChannel(this, scr.chan || (scr.chan = new Float64Array(n)));
     seaMask(g, elev, s0, sea, strait, scr, this.phi, chan);
-    let events = 0;
+    let events = 0, exclCount = 0;
     const join = i => {
       const w = ((held ? this.lakeDepth[i] : 0) + this.cutWater[i]) * area[i];
       this.cutHeld = Math.max(0, this.cutHeld - this.cutWater[i] * area[i]);
@@ -960,21 +987,23 @@ export class Tectonics {
     };
     for (let i = 0; i < n; i++) {
       const below = elev[i] < s0;
-      excl[i] = below && !sea[i] ? 1 : 0;
-      if (prev[i] && excl[i]) {
-        events++;
-        if (held) { const d = s0 - elev[i]; this.cutWater[i] += d; this.cutHeld += d * area[i]; this.lakeWater += d * area[i]; }
+      const ex = below && !sea[i] ? 1 : 0;
+      excl[i] = ex;
+      if (ex) {
+        exclCount++;
+        if (prev[i]) {
+          events++;
+          if (held) { const d = s0 - elev[i]; this.cutWater[i] += d; this.cutHeld += d * area[i]; this.lakeWater += d * area[i]; }
+        }
       } else if (!prev[i] && sea[i]) {
-        // The ground moved, not the sea: a sill sank, and the sea reaches what lay beyond it.
         if (join(i) || elev[i] < s0 - SEA.STRAIT) events++;
       }
     }
     let s = s0;
     const stack = scr.stack;
     for (let round = 0; round < 12; round++) {
-      s = solveSeaLevel(g, elev, this.seaWater(), s, excl);
+      s = solveSeaLevel(g, elev, this.seaWater(), s, exclCount > 0 ? excl : null);
       if (!(s > s0)) break;
-      // The sea's new reach: from its edge into what the level now covers, and through straits.
       const vis = scr.vis || (scr.vis = new Uint8Array(n));
       vis.fill(0);
       let sp = 0, more = 0;
@@ -986,7 +1015,7 @@ export class Tectonics {
         const i = stack[--sp];
         strait[i] = 1;
         if (elev[i] < s) sea[i] = 1;
-        if (excl[i]) { excl[i] = 0; more++; join(i); }
+        if (excl[i]) { excl[i] = 0; exclCount--; more++; join(i); }
         for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
           const j = nbr[t];
           if (sea[j] || vis[j]) continue;
@@ -994,9 +1023,8 @@ export class Tectonics {
         }
       }
       events += more;
-      // What the level now covers that the sea doesn't reach is a basin too: solve again without it.
       let fresh = 0;
-      for (let i = 0; i < n; i++) if (!sea[i] && !excl[i] && elev[i] < s) { excl[i] = 1; fresh++; }
+      for (let i = 0; i < n; i++) if (!sea[i] && !excl[i] && elev[i] < s) { excl[i] = 1; exclCount++; fresh++; }
       if (!more && !fresh) break;
     }
     let ocean = 0;

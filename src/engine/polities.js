@@ -153,6 +153,7 @@
 import { stream } from '../rng.js';
 import { CITY, wrap } from './peoples.js';
 import { Heap } from './routes.js';
+import { fastExpNeg, fastSig } from './fastmath.js';
 
 export const KP = 3;      // the polities a place keeps
 const KC = 4;             // the candidates a place weighs a step
@@ -257,10 +258,14 @@ export class Polities {
     this.ver = 0;                                 // bumped each step (for drawing)
   }
 
-  /** The polities over a step, at the economy's pace, at most every DT_POL years (a day: the dial's steps of hours would each cost one). */
+  /** The polities over a step, at the economy's pace: every 4 yr pre-industry, 2 yr industrial (T_WAR is 20 yr), then up to every DT_POL years once AI machines arrive. */
   step(dt) {
+    const pp = this.pp, P = pp.P;
+    const minDt = pp.econ && pp.econ.on
+      ? (pp.econ.AAI > 0.01 * (pp.econ.Lh || 1) ? P.DT_POL : Math.max(P.DT_POL, 2))
+      : Math.max(P.DT_POL, 4);
     this.owed += dt;
-    if (this.owed < this.pp.P.DT_POL) return;
+    if (this.owed < minDt) return;
     const due = this.owed;
     this.owed = 0;
     this.advance(due);
@@ -337,18 +342,20 @@ export class Polities {
       } else { nArm[b] = 0; nHerd[b] = 0; nSown[b] = 0; }
     }
     const rH = this.rH, rSo = this.rSo, rA = this.rA, rY = this.rY, nat = this.nat;
+    const wEnd = this.wEnd && this.wEnd.length === nL ? this.wEnd : (this.wEnd = new Int32Array(nL));
     for (let c = 0; c < nL; c++) {
       const Lc = this.reachAt(zc[c]), invLc = 1 / Lc, cut = 16 * Lc, si = ind[c];
       let r = 0, ry = 0, rn = 0, rh = 0, rs = 0;
       const e0 = cof[c], e1 = cof[c + 1];
+      let lastE = e0;
       if (si === 0) {
         for (let e = e0; e < e1; e++) {
           const cs = cS[e];
-          if (cs > cut) { wE.fill(0, e, e1); break; }
+          if (cs > cut) break;
           const b = cix[e], nb = N[b];
           if (!(nb > 0)) { wE[e] = 0; continue; }
-          const w = Math.exp(-cs * invLc);
-          wE[e] = w; r += w * nArm[b]; ry += w * goods[b]; rn += w * nb; rh += w * nHerd[b]; rs += w * nSown[b];
+          const w = fastExpNeg(cs * invLc);
+          wE[e] = w; lastE = e + 1; r += w * nArm[b]; ry += w * goods[b]; rn += w * nb; rh += w * nHerd[b]; rs += w * nSown[b];
         }
       } else {
         const s1 = 1 - si;
@@ -357,13 +364,13 @@ export class Polities {
           if (!(nb > 0)) { wE[e] = 0; continue; }
           const cost = s1 * cS[e] + si * cI[e];
           if (cost > cut) { wE[e] = 0; continue; }
-          const w = Math.exp(-cost * invLc);
-          wE[e] = w; r += w * nArm[b]; ry += w * goods[b]; rn += w * nb; rh += w * nHerd[b]; rs += w * nSown[b];
+          const w = fastExpNeg(cost * invLc);
+          wE[e] = w; lastE = e + 1; r += w * nArm[b]; ry += w * goods[b]; rn += w * nb; rh += w * nHerd[b]; rs += w * nSown[b];
         }
       }
+      wEnd[c] = lastE;
       pi0[c] *= r; rA[c] = r; rY[c] = rn > 0 ? ry / rn : 0; rH[c] = rh; rSo[c] = rs;
-      const zn = (zl[c] - zNat) * invWNat;
-      nat[c] = zn < -16 ? 0 : zn > 16 ? 1 : 1 / (1 + Math.exp(-zn));
+      nat[c] = fastSig((zl[c] - zNat) * invWNat);
     }
     // Each polity: its cohesion's weight, its reach, and the costs from its capital (its catchment's
     // near it, else the capital to its market, the markets' route, the market to the place).
@@ -416,16 +423,26 @@ export class Polities {
     }
     this.supply();   // each state's link from its capital (`supply`), read by its arms and its projection below
     const coastS = H.coast || null;
-    // (Each state's cost to a market once a step: the places of a market share it.)
-    const stamp = this.ver, nmk = rt.nm;
+    // (Each state's cost to a market, cached across steps until its capital, reach, navigation, industry or routes move.)
+    const stamp = this.ver, nmk = rt.nm, canCacheRt = pp.t > 0;
+    const rtES0 = rt.eS0 || null, rtEO0 = rt.eO0 || null, rtEI0 = rt.eI0 || null;
+    for (const k of live) {
+      const q = list[k];
+      if (q.camp) continue;
+      if (!canCacheRt || !q.xm || q.xm.length !== nmk || q.xmM0 !== q.m0 || q.xmES !== rtES0 || q.xmEO !== rtEO0 || q.xmEI !== rtEI0 || Math.abs(q.xmL - q.L) > 0.02 * q.L || Math.abs(q.xmNu - q.nu) > 0.02 || Math.abs(q.xmSI - q.sI) > 0.02) {
+        if (!q.xm || q.xm.length !== nmk) { q.xm = new Float64Array(nmk); q.xmS = new Int32Array(nmk).fill(-1); }
+        q.xmVer = stamp; q.xmM0 = q.m0; q.xmL = q.L; q.xmNu = q.nu; q.xmSI = q.sI; q.xmES = rtES0; q.xmEO = rtEO0; q.xmEI = rtEI0;
+      }
+    }
     const capCost = (q, c) => {
       if (q.prepV !== prepN) prep(q);
       if (q.camp) return q.xr[c];   // a herders' state's by land (`ridden`)
       const nx = nearGet(q, c);
       if (nx >= 0) return nx;
       const m = mo[c];
-      if (!q.xm || q.xm.length !== nmk) { q.xm = new Float64Array(nmk); q.xmS = new Int32Array(nmk).fill(-1); }
-      if (q.xmS[m] !== stamp) { q.xm[m] = rt.between(q.m0, m, q.nu, q.sI, q.L); q.xmS[m] = stamp; }
+      if (!q.xm || q.xm.length !== nmk) { q.xm = new Float64Array(nmk); q.xmS = new Int32Array(nmk).fill(-1); q.xmVer = stamp; }
+      const v = q.xmVer || stamp;
+      if (q.xmS[m] !== v) { q.xm[m] = rt.between(q.m0, m, q.nu, q.sI, q.L); q.xmS[m] = v; }
       return q.o0 + q.xm[m] + own[node[c]];
     };
     // The polities projecting power past their own people (batch 2b, landing 1; by sail, batch 4b; synthesis):
@@ -451,28 +468,38 @@ export class Polities {
     if (proj.length) {
       const pg = pp.pathogens, hS = pg && pg.live.length ? pg.strangers(rt) : null, u = this.uBuf || (this.uBuf = new Float64Array(pg ? pg.K : 1));
       const hq = this.hqBuf && this.hqBuf.length === nm ? this.hqBuf : (this.hqBuf = new Float64Array(nm));
+      const rtTradeT = rt.tTrade, canCachePw = canCacheRt && rtTradeT != null;
       for (const k of proj) {
         const q = list[k], pw = q.pw && q.pw.length === nm ? q.pw : (q.pw = new Float32Array(nm));
         q.pjOn = true;
         const mf = hS ? pp.mortF(q.cap) : 0;
-        if (hS) pg.vulnerable(q.cap, u);
-        // Its people's deaths among each market's strangers' pathogens, h = Σ_p hS[p, m] u[p], summed in the
-        // pathogens' order a market at a time (by rows: the strangers' table is a pathogen's row of markets).
-        if (hS && mf > 0) { hq.fill(0); for (const p of pg.live) { const o = p.slot * nm, up = u[p.slot]; for (let m = 0; m < nm; m++) hq[m] += hS[o + m] * up; } }
-        // (A market past reach on every layer's cost, the least of them, is skipped unweighed.)
-        const RS = rt.R ? rt.R.S : null, RO = RS && q.nu > rt.C.NU_MIN ? rt.R.O : null, RI = RS && q.sI > 1e-6 ? rt.R.I : null, far = q.o0 + q.LP * 13.8, row = q.m0 * nm;
-        for (let m = 0; m < nm; m++) {
-          if (RS) {
-            let lb = RS[row + m];
-            if (RO && RO[row + m] < lb) lb = RO[row + m];
-            if (RI && RI[row + m] < lb) lb = RI[row + m];
-            if (!(q.o0 + lb < far)) { pw[m] = 0; continue; }
+        const pwValid = canCachePw && q.pwCap === q.cap && q.pwNm === nm && q.pwES === rtES0 && q.pwEO === rtEO0 && q.pwEI === rtEI0 && q.pwTradeT === rtTradeT
+          && Math.abs(q.pwLP - q.LP) <= 0.02 * q.LP && Math.abs(q.pwNu - q.nu) <= 0.02 && Math.abs(q.pwSI - q.sI) <= 0.02 && Math.abs(q.pwMf - mf) <= 0.02;
+        if (!pwValid) {
+          if (hS) pg.vulnerable(q.cap, u);
+          if (hS && mf > 0) { hq.fill(0); for (const p of pg.live) { const o = p.slot * nm, up = u[p.slot]; for (let m = 0; m < nm; m++) hq[m] += hS[o + m] * up; } }
+          const RS = rt.R ? rt.R.S : null, RO = RS && q.nu > rt.C.NU_MIN ? rt.R.O : null, RI = RS && q.sI > 1e-6 ? rt.R.I : null, far = q.o0 + q.LP * 13.8, invLP = 1 / q.LP, row = q.m0 * nm;
+          const nz = q.pwNz || (q.pwNz = []);
+          nz.length = 0;
+          for (let m = 0; m < nm; m++) {
+            if (RS) {
+              let lb = RS[row + m];
+              if (RO && RO[row + m] < lb) lb = RO[row + m];
+              if (RI && RI[row + m] < lb) lb = RI[row + m];
+              if (!(q.o0 + lb < far)) { pw[m] = 0; continue; }
+            }
+            let w = fastExpNeg((q.o0 + rt.between(q.m0, m, q.nu, q.sI, q.LP)) * invLP);
+            if (!(w > 1e-6)) { pw[m] = 0; continue; }
+            if (hS && mf > 0) w /= 1 + hq[m] * mf * P.T_TOUR;
+            pw[m] = w;
+            nz.push(m);
           }
-          let w = Math.exp(-(q.o0 + rt.between(q.m0, m, q.nu, q.sI, q.LP)) / q.LP);
-          if (!(w > 1e-6)) { pw[m] = 0; continue; }
-          if (hS && mf > 0) w /= 1 + hq[m] * mf * P.T_TOUR;
-          pw[m] = w;
-          const v = w * q.w, o = m * KJ;
+          q.pwCap = q.cap; q.pwNm = nm; q.pwES = rtES0; q.pwEO = rtEO0; q.pwEI = rtEI0; q.pwTradeT = rtTradeT;
+          q.pwLP = q.LP; q.pwNu = q.nu; q.pwSI = q.sI; q.pwMf = mf;
+        }
+        const nz = q.pwNz, qw = q.w;
+        for (let ni = 0; ni < nz.length; ni++) {
+          const m = nz[ni], v = pw[m] * qw, o = m * KJ;
           if (!(v > pjv[o + KJ - 1])) continue;
           let r = KJ - 1;
           while (r > 0 && pjv[o + r - 1] < v) { pjv[o + r] = pjv[o + r - 1]; pj[o + r] = pj[o + r - 1]; r--; }
@@ -502,20 +529,35 @@ export class Polities {
     const seenK = this.seenK, slotK = this.slotK;
     let epoch = this.seenEpoch;
     cid.fill(-1); cpi.fill(0); tribK.fill(-1); tribT.fill(0);
-    // Each holder's arms at each place count as far as its capital supplies them there (`supply`), once a step.
-    const sf = this.sfBuf && this.sfBuf.length === KP * nL ? this.sfBuf : (this.sfBuf = new Float64Array(KP * nL));
-    for (let b = 0; b < nL; b++) for (let j = 0, ob = KP * b; j < KP; j++) { const k = id[ob + j]; if (k < 0) break; const sq = list[k].sup; sf[ob + j] = sq ? Math.max(sq[b], coastS && coastS[b] ? list[k].supSea : 0) : 1; }
+    // Pre-extract each place's learned identity point (x, y) once per step for fast inline simX.
+    const lX = this.lXBuf || (this.lXBuf = new Float64Array(nL)), lY = this.lYBuf || (this.lYBuf = new Float64Array(nL)), lOk = this.lOkBuf || (this.lOkBuf = new Uint8Array(nL));
+    const iLead = ids.lead, iX = ids.X, halfTor = 0.5 * TOR, invDsim2 = 1 / (P.D_SIM * P.D_SIM);
+    for (let c = 0; c < nL; c++) { const a = iLead[c]; if (a >= 0) { lOk[c] = 1; lX[c] = iX[2 * a]; lY[c] = iX[2 * a + 1]; } else lOk[c] = 0; }
+    const polG3 = P.POL_G === 3;
+    // Each holder's supplied arms at each place, precomputed once a step: s[ob+j] * nArm[b] * supFactor.
+    const ah = this.sfBuf && this.sfBuf.length === KP * nL ? this.sfBuf : (this.sfBuf = new Float64Array(KP * nL));
+    for (let b = 0; b < nL; b++) {
+      const nab = nArm[b];
+      if (!(nab > 0)) continue;
+      const isCb = coastS && coastS[b];
+      for (let j = 0, ob = KP * b; j < KP; j++) {
+        const k = id[ob + j];
+        if (k < 0) break;
+        const sq = list[k].sup;
+        ah[ob + j] = s[ob + j] * nab * (sq ? Math.max(sq[b], isCb ? list[k].supSea : 0) : 1);
+      }
+    }
     for (let c = 0; c < nL; c++) {
       if (!(d[c] > 0)) continue;
       const hd = dK[c] = T[c] > 0 ? W[5 * c + 1] / T[c] * (1 - ind[c]) : 0, adm = dH[c] > 0 ? hd / dH[c] : 1;
       let tv = 0, nk = 0;
       epoch++;
       if (epoch > 1e9) { seenK.fill(0); epoch = 1; }
-      for (let e = cof[c], ee = cof[c + 1]; e < ee; e++) {
+      for (let e = cof[c], ee = wEnd[c]; e < ee; e++) {
         const w = wE[e];
         if (!(w > 0)) continue;
-        const b = cix[e], nb = w * nArm[b];
-        if (!(nb > 0)) continue;
+        const b = cix[e];
+        if (!(nArm[b] > 0)) continue;
         const ob = KP * b;
         for (let j = 0; j < KP; j++) {
           const k = id[ob + j];
@@ -523,7 +565,7 @@ export class Polities {
           let h;
           if (seenK[k] === epoch) h = slotK[k];
           else { if (nk === 64) continue; h = nk++; seenK[k] = epoch; slotK[k] = h; lk[h] = k; la[h] = 0; }
-          la[h] += s[ob + j] * nb * sf[ob + j];
+          la[h] += w * ah[ob + j];
         }
       }
       for (let j = 0, m = mo[c] * KJ; j < KJ; j++) {
@@ -536,22 +578,44 @@ export class Polities {
       let held = 0;
       const oc0 = KP * c;
       for (let j = 0; j < KP; j++) { if (id[oc0 + j] < 0) break; held += s[oc0 + j]; }
-      const o = KC * c, se = ids.eliteSim(c), natC = nat[c], kSelfNat = -P.K_SELF * natC;
-      const invRy = 1 / (1 + ky * rY[c]), rAc = rA[c], moc = mo[c], ownNc = own[node[c]];
+      const o = KC * c, natC = nat[c], se = natC > 0 ? ids.eliteSim(c) : 1, kSelfNat = P.K_SELF * natC;
+      const invRy = 1 / (1 + ky * rY[c]), rAc = rA[c], moc = mo[c], ownNc = own[node[c]], isCoast = coastS && coastS[c];
+      const okc = lOk[c], lxc = lX[c], lyc = lY[c];
       for (let h = 0; h < nk; h++) {
-        const k = lk[h], q = list[k], sm = ids.simX(c, q.X), x = capCost(q, c);
+        const k = lk[h], q = list[k];
+        let sm = 1;
+        if (okc) {
+          let ddx = lxc - q.X[0], ddy = lyc - q.X[1];
+          if (ddx > halfTor) ddx -= TOR; else if (ddx < -halfTor) ddx += TOR;
+          if (ddy > halfTor) ddy -= TOR; else if (ddy < -halfTor) ddy += TOR;
+          sm = 1 / (1 + (ddx * ddx + ddy * ddy) * invDsim2);
+        }
+        let x, nx = -1;
+        if (q.camp) {
+          x = q.xr[c];
+        } else {
+          nx = nearGet(q, c);
+          if (nx >= 0) x = nx;
+          else {
+            const v = q.xmVer;
+            if (q.xmS[moc] !== v) { q.xm[moc] = rt.between(q.m0, moc, q.nu, q.sI, q.L); q.xmS[moc] = v; }
+            x = q.o0 + q.xm[moc] + ownNc;
+          }
+        }
         // The troops raised there are armed as their rulers are: the region's arms at the state's wealth
         // against the region's (a place's own, a city's or a village's, flipped neighbours apart).
         let pw = 0;
-        if (q.pjOn) { const nx = nearGet(q, c); pw = (nx >= 0 ? Math.exp(-nx / q.LP) : q.pw[moc] * Math.exp(-ownNc / q.LP)) * (q.sup ? Math.max(q.sup[c], coastS && coastS[c] ? q.supSea : 0) : 1); }
+        if (q.pjOn) {
+          pw = (nx >= 0 ? fastExpNeg(nx / q.LP) : q.pw[moc] * fastExpNeg(ownNc / q.LP)) * (q.sup ? Math.max(q.sup[c], isCoast ? q.supSea : 0) : 1);
+        }
         const baseA = la[h] + (q.camp ? P.F_RIDE * (q.R || 0) : 0);
-        let arms = baseA > 0 && x < 30 * q.L ? baseA * Math.exp(-x / q.L) : 0;
+        let arms = baseA > 0 && x < 30 * q.L ? baseA * fastExpNeg(x / q.L) : 0;
         if (pw > 0) arms += P.F_PROJ * rAc * (1 + ky * (q.y || 0)) * invRy * pw;
         if (!(arms > 0)) continue;
         // Strangers resist, and a schooled people resists the unlikest of its rulers, its state or its own
         // elite (Peoples.eliteSim; the conquerors' elite is the state's where it rules directly).
         let v = q.w * arms * (1 + kin * sm) * inv1pKin;
-        if (natC > 0) v *= Math.exp(kSelfNat * (1 - (sm < se ? sm : se)));
+        if (natC > 0) v *= fastExpNeg(kSelfNat * (1 - (sm < se ? sm : se)));
         // Balancing: its power where other states hold the place, × its balance (`bal`, from its rivals).
         if (q.bal < 1 && held > 0) {
           let mine = 0;
@@ -565,9 +629,10 @@ export class Polities {
         cpi[o + r] = v; cid[o + r] = k;
       }
       if (tribK[c] >= 0) {
-        let den = Math.pow(pi0[c], P.POL_G);
-        for (let j = 0; j < KC; j++) { const k = cid[o + j]; if (k < 0) break; if (k !== tribK[c]) den += Math.pow(cpi[o + j], P.POL_G); }
-        const rg = den > 0 ? Math.pow(tv, P.POL_G) / den : Infinity;
+        const p0c = pi0[c];
+        let den = polG3 ? p0c * p0c * p0c : Math.pow(p0c, P.POL_G);
+        for (let j = 0; j < KC; j++) { const k = cid[o + j]; if (k < 0) break; if (k !== tribK[c]) { const cj = cpi[o + j]; den += polG3 ? cj * cj * cj : Math.pow(cj, P.POL_G); } }
+        const rg = den > 0 ? (polG3 ? tv * tv * tv : Math.pow(tv, P.POL_G)) / den : Infinity;
         tribT[c] = P.T_TRIB * (rg === Infinity ? 1 : rg / (1 + rg));
       }
     }
@@ -602,8 +667,9 @@ export class Polities {
       // The herders' states first, by everyone's powers, together at most the place's herders (`dK`); the
       // settled states share the rest, d less what those herders would have delivered them, by their powers
       // against the place's own (the riders and the sown are two pools: with no herders' state, one).
-      let den = Math.pow(pi0[c], g), den2 = den, U = 0;
-      for (let i = 0; i < n; i++) { const p = up[i] > 0 ? Math.pow(up[i], g) : 0; upg[i] = p; den += p; if (!list[uk[i]].camp) den2 += p; }
+      const p0c = pi0[c];
+      let den = polG3 ? p0c * p0c * p0c : Math.pow(p0c, g), den2 = den, U = 0;
+      for (let i = 0; i < n; i++) { const ui = up[i], p = ui > 0 ? (polG3 ? ui * ui * ui : Math.pow(ui, g)) : 0; upg[i] = p; den += p; if (!list[uk[i]].camp) den2 += p; }
       if (den > 0) for (let i = 0; i < n; i++) if (list[uk[i]].camp) U += dH[c] * upg[i] / den;
       const sk = U > dK[c] ? dK[c] / U : 1, pool = Math.max(0, d[c] - P.DL_HERD * U * sk);
       let moved = 0;
@@ -649,31 +715,38 @@ export class Polities {
     // state that expands turns its old marches into a core that slowly loses heart (with one number a
     // state, cohesion followed its shape without lag, and states sat at their balance for 10 kyr).
     const main = this.mainBuf || (this.mainBuf = new Int32Array(nL)), own2 = this.ownBuf || (this.ownBuf = new Int32Array(nL)), Sc = this.S;
-    for (let c = 0; c < nL; c++) { main[c] = T[c] > 0 ? ids.main(c) : -1; own2[c] = this.owner(c); }
+    const mX = this.mXBuf || (this.mXBuf = new Float64Array(nL)), mY = this.mYBuf || (this.mYBuf = new Float64Array(nL));
+    for (let c = 0; c < nL; c++) {
+      const mc0 = T[c] > 0 ? ids.main(c) : -1;
+      main[c] = mc0; own2[c] = this.owner(c);
+      if (mc0 >= 0) { mX[c] = iX[2 * mc0]; mY[c] = iX[2 * mc0 + 1]; }
+    }
     for (const k of live) { const q = list[k]; q.f = 0; q.N = 0; q.A = 0; q.coh = 0; }
-    const D2 = P.D_META * P.D_META, fr = this.fr;
+    const invD2 = 1 / (P.D_META * P.D_META), fr = this.fr, wRiv = P.W_RIVAL, psiArr = pp.classes ? pp.classes.psi : null;
     for (let c = 0; c < nL; c++) {
       fr[c] = 0;
-      if (main[c] < 0) continue;
-      const wc = main[c] % 5, mc = N[c] * arm[c], oc = own2[c];
+      const mc0 = main[c];
+      if (mc0 < 0) continue;
+      const wc = mc0 % 5, mc = N[c] * arm[c], oc = own2[c], mxc = mX[c], myc = mY[c];
       let deg = 0, f = 0;
-      for (let e = E.off[c]; e < E.off[c + 1]; e++) {
+      for (let e = E.off[c], ee = E.off[c + 1]; e < ee; e++) {
         if (E.hop[e]) continue;
         deg++;
-        const b = E.nb[e], ob = own2[b];
-        if (main[b] < 0 || (oc >= 0 && ob === oc)) continue;
-        const wb = main[b] % 5, way = ((wb === 0 || wb === 1) && wc >= 3) || ((wc === 0 || wc === 1) && wb >= 3) ? 1 : 0;
-        const meta = Math.max(way, ob >= 0 && ob !== oc ? P.W_RIVAL : 0, 1 - 1 / (1 + ids.d2(main[c], main[b]) / D2)), mb = N[b] * arm[b];
+        const b = E.nb[e], ob = own2[b], mb0 = main[b];
+        if (mb0 < 0 || (oc >= 0 && ob === oc)) continue;
+        const wb = mb0 % 5, way = ((wb === 0 || wb === 1) && wc >= 3) || ((wc === 0 || wc === 1) && wb >= 3) ? 1 : 0;
+        let ddx = mX[b] - mxc, ddy = mY[b] - myc;
+        if (ddx > halfTor) ddx -= TOR; else if (ddx < -halfTor) ddx += TOR;
+        if (ddy > halfTor) ddy -= TOR; else if (ddy < -halfTor) ddy += TOR;
+        const dTerm = 1 - 1 / (1 + (ddx * ddx + ddy * ddy) * invD2);
+        const rTerm = ob >= 0 && ob !== oc ? wRiv : 0;
+        const meta = way > rTerm ? (way > dTerm ? way : dTerm) : (rTerm > dTerm ? rTerm : dTerm);
+        const mb = N[b] * arm[b];
         if (mb + mc > 0) f += meta * mb / (mb + mc);   // (two places emptied but for a trace of their ways face no one)
       }
       fr[c] = deg ? f / deg : 0;
-      // At least the nation's: schooling makes cohesion everyone's, not only the marches' (Gellner's
-      // Nations and Nationalism, 1983, from memory), as learning passes Z_NAT (without it, an industrial
-      // world of one people and few frontiers let its states' cores lose heart, and a third of it was
-      // stateless at the takeoff).
       const floor = P.A_MIN + (P.A_NAT - P.A_MIN) * nat[c];
-      // Stress (src/engine/classes.js, ψ) spends it too, frontier or not: the elites' quarrels and the commoners' risings.
-      const psi = pp.classes ? pp.classes.psi[c] : 0;
+      const psi = psiArr ? psiArr[c] : 0;
       Sc[c] = Math.max(floor, asabiya(Sc[c], P.R_ASA * fr[c], P.D_ASA * (1 - fr[c]) + P.D_PSI * psi, dt));
     }
     // A state's cohesion is its people's, each by how alike they are to its rulers: the ruling
@@ -690,10 +763,19 @@ export class Polities {
         q.area += H.area[c];
         if (q.camp && T[c] > 0) { const vh = s[KP * c] * N[c] * W[5 * c + 1] / T[c] * arm[c]; if (vh > q.vH) { q.vH = vh; q.bH = c; } }
       }
+      const okc = lOk[c], lxc = lX[c], lyc = lY[c];
       for (let j = 0; j < KP; j++) {
         const k = id[KP * c + j];
         if (k < 0) break;
-        const q = list[k], w = s[KP * c + j] * N[c], wk = w * ids.simX(c, q.X);
+        const q = list[k], w = s[KP * c + j] * N[c];
+        let sm = 1;
+        if (okc) {
+          let ddx = lxc - q.X[0], ddy = lyc - q.X[1];
+          if (ddx > halfTor) ddx -= TOR; else if (ddx < -halfTor) ddx += TOR;
+          if (ddy > halfTor) ddy -= TOR; else if (ddy < -halfTor) ddy += TOR;
+          sm = 1 / (1 + (ddx * ddx + ddy * ddy) * invDsim2);
+        }
+        const wk = w * sm;
         q.N += w; q.A += (w + (aiM ? s[KP * c + j] * kM * aiM[c] : 0)) * arm[c]; q.coh += wk * Sc[c]; q.cw += wk; q.f += w * fr[c]; q.y += wk * pp.goods[c] / Math.max(N[c], 1e-9); q.ind += wk * ind[c];
         if (q.camp && T[c] > 0) { const h = Math.min(s[KP * c + j], W[5 * c + 1] / T[c]) * N[c]; q.hN += h; q.R += h * arm[c]; }
       }
@@ -726,7 +808,13 @@ export class Polities {
     // Σ G_r φ/G), read at the next step's candidates. Rivals with nothing to field don't stop a unification,
     // and a state projecting over the sea where no rival weighs anything against it has no balancer.
     for (const k of live) { const q = list[k]; q.G = (q.kap ?? 1) * q.P * Math.exp(Math.min(zc[q.cap] / P.Z_MIL, 600)); }
-    for (const k of live) { const q = list[k]; q.bal = balance(q.G, [...q.riv].map(r => list[r].G), P.K_BAL); }
+    for (const k of live) {
+      const q = list[k], Gq = q.G;
+      if (!(Gq > 0) || !(P.K_BAL > 0)) { q.bal = 1; continue; }
+      let f = 0;
+      for (const r of q.riv) { const gr = list[r].G; if (!(gr > 0)) continue; const x = Gq / gr; f += gr * x * x / (1 + x * x); }
+      q.bal = 1 / (1 + P.K_BAL * f / Gq);
+    }
     const rv = this.rv;
     for (let c = 0; c < nL; c++) {
       let x = 0;
@@ -1022,12 +1110,12 @@ export class Polities {
    * 1 if larger and ½ if smaller), so the large keep theirs and a change lands where it's smallest. Drawing
    * only: it draws on the looks' own stream, so the run is the same.
    */
-  recolour() {
+  recolour(ownIn = null) {
     const pp = this.pp, nL = pp.nL, E = pp.E, id = this.id, s = this.s, d = this.d, list = this.list;
     const meet = new Map(this.live.map(k => [k, new Set()]));
     const tie = (a, b) => { if (a !== b && a >= 0 && b >= 0) { meet.get(a).add(b); meet.get(b).add(a); } };
-    const own = new Int32Array(nL);
-    for (let c = 0; c < nL; c++) own[c] = this.owner(c);
+    const own = ownIn || (this.ownBuf || (this.ownBuf = new Int32Array(nL)));
+    if (!ownIn) for (let c = 0; c < nL; c++) own[c] = this.owner(c);
     for (let c = 0; c < nL; c++) {
       if (id[KP * c + 1] >= 0 && s[KP * c + 1] >= 0.2 * d[c]) tie(id[KP * c], id[KP * c + 1]);
       if (own[c] < 0) continue;

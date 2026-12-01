@@ -148,6 +148,34 @@ function PhiN(x, ph = phiN(x)) {
   return x >= 0 ? 1 - d : d;
 }
 
+// 1D LUTs for monthly snow fraction and PDD (T in [-25, 25], 0.1 C step) and snow insulation decay.
+let LUT_SIG = NaN, LUT_BELOW = null, LUT_PDD = null;
+const T_LO = -25, T_INV = 10, T_N = 501;
+function getTempLut(sig) {
+  if (LUT_SIG === sig && LUT_BELOW) return;
+  LUT_SIG = sig;
+  const bel = LUT_BELOW = new Float64Array(T_N), pdd = LUT_PDD = new Float64Array(T_N);
+  const invSig = 1 / sig;
+  for (let k = 0; k < T_N; k++) {
+    const t = T_LO + k / T_INV, x = t * invSig, ph = phiN(x), b = PhiN(-x, ph);
+    bel[k] = b;
+    pdd[k] = DAYS * (sig * ph + t * (1 - b));
+  }
+}
+let LUT_DK_KEY = '', LUT_DK = null;
+const DK_N = 501;
+function getDecayLut(C) {
+  const key = `${C.TAU},${C.RHO_SNOW},${C.DSTAR},${C.WMAX}`;
+  if (LUT_DK_KEY === key && LUT_DK) return LUT_DK;
+  LUT_DK_KEY = key;
+  const tab = LUT_DK = new Float64Array(DK_N), invRD = 1 / (C.RHO_SNOW * C.DSTAR), step = C.WMAX / (DK_N - 1);
+  for (let k = 0; k < DK_N; k++) {
+    const ins = 1 + k * step * invRD;
+    tab[k] = Math.exp(-1 / (C.TAU * ins));
+  }
+  return tab;
+}
+
 /** The rivers' baseflow in month k (12 i + m, mm): the groundwater's outflow `base` less the aquifer's recharge, and the aquifer's (A) outflow. */
 export const riverBase = (base, A, k, C = SOIL) => (1 - C.F_AQ) * base[k] + A[(k / 12) | 0] / C.TAU_A / 12;
 
@@ -325,66 +353,137 @@ export class Soil {
    * warm start that has nothing to do takes one).
    */
   equilibrium(T, P, PET, { tol = 0.05, maxYears = 30, cold = false, from = 0, to = this.n } = {}) {
-    const o = this.out, C = SOIL, snowM = new Float64Array(12), rainM = new Float64Array(12), pddM = new Float64Array(12), wM = new Float64Array(12);
+    const o = this.out, C = SOIL;
+    const snowM = new Float64Array(12), rainM = new Float64Array(12), pddM = new Float64Array(12), wM = new Float64Array(12);
+    const lQ = new Float64Array(12), lB = new Float64Array(12), lE = new Float64Array(12), lS = new Float64Array(12), lW = new Float64Array(12), lG = new Float64Array(12);
     const bareDecay = Math.exp(-1 / C.TAU), aG = Math.exp(-1 / C.TAU_G), gFac = C.TAU_G * (1 - aG), inv1mA12 = 1 / (1 - Math.pow(aG, 12));
     const oq = o.quick, ob = o.base, oe = o.evap, oS = o.S, oW = o.SWE, oTg = o.Tg, oG = o.G;
     const Smax = this.Smax, sS = this.S, sW = this.SWE, sTg = this.Tg, sG = this.G;
-    const invSig = 1 / C.SIGMA;
+    const outRun = this.runoff, outEv = this.evap, outWet = this.wet, outBeta = this.beta, outTgM = this.tgMean, outPerm = this.permafrost;
+    getTempLut(C.SIGMA);
+    const belTab = LUT_BELOW, pddTab = LUT_PDD;
+    const dkTab = getDecayLut(C), dkInv = (DK_N - 1) / C.WMAX;
+    const invRD = 1 / (C.RHO_SNOW * C.DSTAR), DDF = C.DDF, WMAX = C.WMAX, COVER = C.COVER, FROZEN = C.FROZEN;
+    const KD = C.KD, FC = C.FC, invFC = 1 / FC, FC4 = FC * FC * FC * FC, NEWTON = C.NEWTON, invPermW = 1 / C.PERMA_W;
     let years = 0, worst = 0, cells = 0, unconverged = 0;
     for (let i = from; i < to; i++) {
       const smax = Smax[i];
-      if (!(smax > 0)) continue;
+      if (!(smax > 0)) {
+        outRun[i] = 0; outEv[i] = 0; outWet[i] = 0; outBeta[i] = 0; outTgM[i] = 0; outPerm[i] = 0;
+        continue;
+      }
       const b = 12 * i;
       let S = sS[i], W = sW[i], G = sTg[i];
       if (cold) {
         let t = 0;
         for (let m = 0; m < 12; m++) t += T[b + m];
-        S = 0.5 * smax; W = 0; G = t / 12;
+        S = 0.5 * smax; W = 0; G = t * (1 / 12);
       }
-      // The snow doesn't read the ground or the soil, nor the ground the soil: once the snow
-      // and the ground repeat, S's year is a monotone map of [0, S_max] into itself, whose
-      // fixed point is found by secant steps inside a bracket that each year tightens.
-      // The months' snow, rain and degree-days, the same every year.
       for (let m = 0; m < 12; m++) {
         const t = T[b + m], p = P[b + m];
-        if (t > 25) {
+        if (t >= 25) {
           snowM[m] = 0; rainM[m] = p; pddM[m] = DAYS * t;
-        } else if (t < -25) {
+        } else if (t <= -25) {
           snowM[m] = p; rainM[m] = 0; pddM[m] = 0;
         } else {
-          const x = t * invSig, ph = phiN(x), below = PhiN(-x, ph);
-          snowM[m] = p * below; rainM[m] = p - snowM[m]; pddM[m] = DAYS * (C.SIGMA * ph + t * (1 - below));
+          const u = (t - T_LO) * T_INV, k = u | 0, f = u - k;
+          const below = belTab[k] + (belTab[k + 1] - belTab[k]) * f;
+          const sn = p * below;
+          snowM[m] = sn; rainM[m] = p - sn;
+          pddM[m] = pddTab[k] + (pddTab[k + 1] - pddTab[k]) * f;
         }
         wM[m] = -1;
       }
       let lo = 0, hi = smax, xPrev = NaN, gPrev = 0, y = 0, done = false;
+      const smaxFC = smax * FC, kdMax = KD * smax;
       while (y < maxYears) {
         const S0 = S, W0 = W, G0 = G;
         let a = 1, wmin = Infinity, capped = false;
         for (let m = 0; m < 12; m++) {
-          const k = b + m;
-          monthOf(S, W, G, smax, T[k], PET[k], snowM[m], rainM[m], pddM[m], wM[m], bareDecay);
-          wM[m] = R[8];
-          oq[k] = R[0]; ob[k] = R[1]; oe[k] = R[2]; oS[k] = R[3]; oW[k] = R[4]; oTg[k] = R[5];
-          S = R[3]; W = R[4]; G = R[5]; a *= R[6];
-          if (W < wmin) wmin = W;
-          if (R[7] > 0) capped = true;
+          const k = b + m, tm = T[k], pet = PET[k];
+          let Scur = S, over = Scur - smax;
+          if (over > 0) Scur = smax; else over = 0;
+          let Wcur = W + snowM[m];
+          const melt = Wcur > 0 ? Math.min(Wcur, DDF * pddM[m]) : 0;
+          Wcur -= melt;
+          let ice = Wcur - WMAX;
+          if (ice > 0) { Wcur = WMAX; capped = true; } else ice = 0;
+          const L = rainM[m] + melt;
+          const Wm = 0.5 * (W + Wcur);
+          let decay, Gcur, Gm, Ts, ep;
+          if (Wm === 0) {
+            decay = bareDecay;
+            Gcur = tm + (G - tm) * decay; Gm = 0.5 * (G + Gcur); Ts = tm; ep = pet;
+          } else {
+            const ins = 1 + Wm * invRD;
+            const du = Wm * dkInv;
+            if (du < DK_N - 1) { const dk = du | 0; decay = dkTab[dk] + (dkTab[dk + 1] - dkTab[dk]) * (du - dk); }
+            else decay = dkTab[DK_N - 1];
+            Gcur = tm + (G - tm) * decay; Gm = 0.5 * (G + Gcur); Ts = Gm + (tm - Gm) / ins;
+            ep = pet * (1 - Wm / (Wm + COVER));
+          }
+          const fz = Ts < 0 ? (Ts <= -1 ? FROZEN : FROZEN * -Ts) : 0;
+          const thaw = Gm >= 0 ? 1 : (Gm <= -1 ? 0 : 1 + Gm);
+          const Li = L * (1 - fz);
+          const kd = kdMax * thaw, c = Li + kd;
+          const d1 = Scur + Li - ep, guess = wM[m];
+          let w;
+          if (smaxFC + c * FC4 <= d1) {
+            // root4(smax, c, d1, 1, NEWTON, guess)
+            if (d1 <= 0) w = 0;
+            else {
+              w = d1 / smax;
+              if (1 < w) w = 1;
+              if (c > 0) {
+                const b4 = Math.sqrt(Math.sqrt(d1 / c));
+                if (b4 < w) w = b4;
+                if (guess > 0 && guess < w) w = guess;
+                for (let it = 0; it < NEWTON; it++) {
+                  const w2 = w * w, w3 = w2 * w, dw = (smax * w + c * w3 * w - d1) / (smax + 4 * c * w3);
+                  w -= dw;
+                  if (dw >= -1e-5 * w && dw <= 1e-5 * w) break;
+                }
+                if (w < 0) w = 0;
+              }
+            }
+          } else {
+            // root4(smax + ep * invFC, c, Scur + Li, FC, NEWTON, guess)
+            const a0 = smax + ep * invFC, d0 = Scur + Li;
+            if (d0 <= 0) w = 0;
+            else {
+              w = d0 / a0;
+              if (FC < w) w = FC;
+              if (c > 0) {
+                const b4 = Math.sqrt(Math.sqrt(d0 / c));
+                if (b4 < w) w = b4;
+                if (guess > 0 && guess < w) w = guess;
+                for (let it = 0; it < NEWTON; it++) {
+                  const w2 = w * w, w3 = w2 * w, dw = (a0 * w + c * w3 * w - d0) / (a0 + 4 * c * w3);
+                  w -= dw;
+                  if (dw >= -1e-5 * w && dw <= 1e-5 * w) break;
+                }
+                if (w < 0) w = 0;
+              }
+            }
+          }
+          const w2 = w * w, w4 = w2 * w2;
+          let quick = over + ice + L * fz + Li * w4, base = kd * w4, E = w >= FC ? ep : ep * (w * invFC);
+          let Snext = Scur + Li - Li * w4 - base - E;
+          if (Snext < 0) { E += Snext; Snext = 0; if (E < 0) { base += E; E = 0; } }
+          else if (Snext > smax) { quick += Snext - smax; Snext = smax; }
+          wM[m] = w;
+          lQ[m] = quick; lB[m] = base; lE[m] = E; lS[m] = Snext; lW[m] = Wcur; lG[m] = Gcur;
+          S = Snext; W = Wcur; G = Gcur; a *= decay;
+          if (Wcur < wmin) wmin = Wcur;
         }
         y++;
-        // The ground's periodic state given the year's snow, exactly (it is linear in its start).
         const Gp = a < 1 ? (G - a * G0) / (1 - a) : G, snowSet = Math.abs(W - W0) < tol;
         const g = S - S0, settled = snowSet && Math.abs(Gp - G0) < 0.01;
         if (settled && Math.abs(g) < tol) { done = true; break; }
         G = Gp;
         if (!snowSet && wmin > 0 && !capped) {
-          // A pack that neither melts out nor reaches the cap changes alike every year (its
-          // melt is the degree-days' whatever its depth): growing, its periodic state is at the
-          // cap; shrinking, it is the year shifted down until its least month melts out.
-          if (W > W0) W = Math.max(W, C.WMAX); else W -= wmin;
+          if (W > W0) W = Math.max(W, WMAX); else W -= wmin;
         }
-        // The map is monotone, so its image bounds the fixed point on the same side. While the
-        // snow or the ground still move, the map moves too: S carries on from where the year
-        // left it, and the bracket starts afresh.
         if (settled) { if (g > 0) lo = Math.max(lo, S); else hi = Math.min(hi, S); }
         if (!settled || lo >= hi) { lo = 0; hi = smax; xPrev = NaN; continue; }
         let next = S;
@@ -395,17 +494,29 @@ export class Soil {
         xPrev = S0; gPrev = g; S = next;
       }
       sS[i] = S; sW[i] = W; sTg[i] = G;
-      // Groundwater's periodic year under the year's recharge (the soil's drainage, in o.base so
-      // far), in closed form: G₁₂ = a¹² G₀ + Σ, so G₀ = Σ / (1 − a¹²); then its outflow by month.
+      // Groundwater's periodic year and fused write-out + annual aggregates.
       let g = 0;
-      for (let m = 0; m < 12; m++) g = g * aG + ob[b + m] * gFac;
+      for (let m = 0; m < 12; m++) g = g * aG + lB[m] * gFac;
       g *= inv1mA12;
       sG[i] = g;
-      for (let m = 0; m < 12; m++) { const k = b + m, rch = ob[k], g1 = g * aG + rch * gFac; ob[k] = g + rch - g1; oG[k] = g1; g = g1; }
-      years += y; worst = Math.max(worst, y); cells++;
+      let rSum = 0, eSum = 0, wSum = 0, beSum = 0, gSum = 0;
+      const invSmax = 1 / smax;
+      for (let m = 0; m < 12; m++) {
+        const k = b + m, rch = lB[m], g1 = g * aG + rch * gFac, bOut = g + rch - g1;
+        const qm = lQ[m], em = lE[m], sm = lS[m], sw = lW[m], tgm = lG[m];
+        oq[k] = qm; ob[k] = bOut; oe[k] = em; oS[k] = sm; oW[k] = sw; oTg[k] = tgm; oG[k] = g1;
+        g = g1;
+        const wm = sm * invSmax;
+        rSum += qm + bOut; eSum += em; wSum += wm; gSum += tgm;
+        const b0 = wm * invFC;
+        beSum += (b0 < 1 ? b0 : 1) * (1 - sw / (sw + COVER));
+      }
+      const tgM = gSum * (1 / 12);
+      outRun[i] = rSum; outEv[i] = eSum; outWet[i] = wSum * (1 / 12); outBeta[i] = beSum * (1 / 12); outTgM[i] = tgM;
+      outPerm[i] = 1 / (1 + Math.exp(tgM * invPermW));
+      years += y; if (y > worst) worst = y; cells++;
       if (!done) unconverged++;
     }
-    this.aggregate(from, to);
     return { cells, meanYears: cells ? years / cells : 0, maxYears: worst, unconverged };
   }
 

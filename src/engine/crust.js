@@ -130,24 +130,30 @@ export function seaMask(grid, elev, s, sea, strait, scratch = null, felsic = nul
     id[i0] = c; stack[sp++] = i0;
     while (sp) {
       const i = stack[--sp];
-      if (elev[i] < s) { a += area[i]; if (felsic && felsic[i] < 0.5) ao += area[i]; }
+      if (elev[i] < s) { const ai = area[i]; a += ai; if (felsic && felsic[i] < 0.5) ao += ai; }
       for (let t = nbrOff[i], e = nbrOff[i + 1]; t < e; t++) {
         const j = nbr[t];
         if (id[j] >= 0) continue;
         const z = chan[j];
-        if (z < s || (strait[j] && z < S2)) { id[j] = c; stack[sp++] = j; }
+        if (z < s || (z < S2 && strait[j])) { id[j] = c; stack[sp++] = j; }
       }
     }
     wet.push(a); oce.push(ao);
     if (a > bigA) { bigA = a; big = c; }
   }
-  const min = SEA.OCEAN_MIN * 4 * Math.PI;
+  const nc = wet.length, min = SEA.OCEAN_MIN * 4 * Math.PI, trap = SEA.TRAPPED;
+  const isOc = scratch && scratch.isOc && scratch.isOc.length >= nc ? scratch.isOc : new Uint8Array(Math.max(nc, 64));
+  if (scratch) scratch.isOc = isOc;
+  for (let c = 0; c < nc; c++) isOc[c] = (c === big || wet[c] >= min || oce[c] >= trap * wet[c]) ? 1 : 0;
   let ocean = 0;
   for (let i = 0; i < n; i++) {
-    const c = id[i], o = c >= 0 && (c === big || wet[c] >= min || oce[c] >= SEA.TRAPPED * wet[c]);
-    sea[i] = o && elev[i] < s ? 1 : 0;
-    strait[i] = o ? 1 : 0;
-    if (sea[i]) ocean += area[i];
+    const c = id[i];
+    if (c >= 0 && isOc[c]) {
+      strait[i] = 1;
+      if (elev[i] < s) { sea[i] = 1; ocean += area[i]; } else sea[i] = 0;
+    } else {
+      sea[i] = 0; strait[i] = 0;
+    }
   }
   return ocean;
 }

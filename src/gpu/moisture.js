@@ -39,13 +39,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let al = c2.y;
   let lam = c2.z;
   let ws = c2.w;
-  var w = min(win[i], b / a);
-  for (var it = 0; it < 4; it++) {
-    let ex = k0 * exp(min(40.0, al * w));
-    w -= (a * w + ex - b) / (a + al * ex);
-  }
-  // The cap: rain held at P_max, the rest of the water carried on.
-  if (lam * w + c3.w * ws / 60.0 * exp(min(40.0, U.ca * (w / ws - c3.z))) > U.pmax) {
+  var w = b / a;
+  if (k0 > 0.0) {
+    w = min(win[i], w);
+    var ex = 0.0;
+    for (var it = 0; it < 4; it++) {
+      ex = k0 * exp(min(40.0, al * w));
+      let step = (a * w + ex - b) / (a + al * ex);
+      w -= step;
+      if (abs(step) < 1e-3) { break; }
+    }
+    ex = k0 * exp(min(40.0, al * w));
+    if (c3.x * lam * w + ex > c3.y) {
+      w = max(w, (b - c3.y) / max(1e-9, a - c3.x * lam));
+    }
+  } else if (lam * w > U.pmax) {
     w = max(w, (b - c3.y) / max(1e-9, a - c3.x * lam));
   }
   wout[i] = max(0.0, w);
@@ -211,7 +219,8 @@ export class GpuMoisture {
    * ground's ratio; where the climate's landFlux() holds, the ground's evaporation, mm/day), the descent (n, 0–1: Climate.descent) and the last solve's W (the background
    * rain's humidity); `iters` Jacobi passes from W (overwritten), the rain into P (mm/day).
    */
-  async solveFrom(wind, T, beta, W, P, iters, ca, cr, pmax, sub = null, Wlast = null) {
+  /** Submit a phase's moisture solve to the GPU without awaiting readback (for CPU/GPU pipelining). */
+  submitFrom(wind, T, beta, W, iters, ca, cr, pmax, sub = null, Wlast = null) {
     const dev = this.device, n = this.n, tb = this.tb;
     for (let i = 0; i < n; i++) { tb[4 * i] = T[i]; tb[4 * i + 1] = beta[i]; tb[4 * i + 2] = sub ? sub[i] : 0; tb[4 * i + 3] = Wlast ? Wlast[i] : 0; }
     const ub = new ArrayBuffer(16);
@@ -240,10 +249,20 @@ export class GpuMoisture {
     enc.copyBufferToBuffer(this.A, 0, this.readWP, 0, 4 * n);
     enc.copyBufferToBuffer(this.P, 0, this.readWP, 4 * n, 4 * n);
     dev.queue.submit([enc.finish()]);
-    await this.readWP.mapAsync(GPUMapMode.READ);
-    const r = new Float32Array(this.readWP.getMappedRange());
+    return this.readWP.mapAsync(GPUMapMode.READ);
+  }
+
+  /** Complete a `submitFrom` readback into W and P. */
+  async finishFrom(mapPromise, W, P) {
+    await mapPromise;
+    const n = this.n, r = new Float32Array(this.readWP.getMappedRange());
     W.set(r.subarray(0, n)); P.set(r.subarray(n, 2 * n));
     this.readWP.unmap();
+  }
+
+  async solveFrom(wind, T, beta, W, P, iters, ca, cr, pmax, sub = null, Wlast = null) {
+    const p = this.submitFrom(wind, T, beta, W, iters, ca, cr, pmax, sub, Wlast);
+    await this.finishFrom(p, W, P);
   }
 
   /** Solve from `W` (warm start) with the packed coefficients, `iters` Jacobi passes; W is overwritten. */

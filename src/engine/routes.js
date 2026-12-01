@@ -58,6 +58,7 @@ import { makeTransfer } from '../grid/transfer.js';
 import { shared, toShared } from './shared.js';
 import { coarsen, keepCoast, sidesOf, reverse } from '../grid/coast.js';
 import { parallelSync } from './pool.js';
+import { fastExpNeg } from './fastmath.js';
 
 const R = 6371;
 const OPEN_X = 1.5;   // a pair joined only across the open ocean: the coasting way this much dearer (`oceanic`, the counts)
@@ -73,7 +74,7 @@ export const ROUTES = {
   V_COAST: 1,                      // m/s: coasting craft's mean over a voyage, its nights ashore and its seasons' waits counted (the journey's time, for the pathogens' travellers: src/engine/pathogens.js; synthesis)
   C_FILL: 3000,                    // land whose nearest market costs more is given its own
   R_ROAD: 1, K_CANAL: 5,           // the land's works on each edge by land (batch 3f: routes follow works): its cost ÷ (1 + R_ROAD × its ends' roads + K_CANAL × the land their canals water), roads at their full room halving it, canals over a fifth of the land halving it, the boats going where the water does (the Grand Canal's, Mesopotamia's; synthesis); railways carry steam's share of it by their built share
-  TOL_EDGE: 0.1, TOL_ROUTES: 1e-3, // a layer is solved again once this share of its edges have moved this far in log since it was (`reprice`: ~120 edges at level 5, a region of ~10 nodes; a share of a percent waited on a continent's railways)
+  TOL_EDGE: 0.15, TOL_ROUTES: 5e-3, // a layer is solved again once this share of its edges have moved this far in log since it was (`reprice`)
   R_T0: 300, Z_RT: 1.1, R_TMAX: 1e5,   // the trade's reach (sea-km of cost that cuts it e-fold): R_T0 at farming's knowledge, ×e per Z_RT of knowledge past it (grain by sea from Egypt to Rome, ~3,000 sea-km, at ~0.3 of the local market's weight by Rome's; the Atlantic's ~10,000 at ~0.1 by 1600; synthesis), at most R_TMAX
   TAU_AG: 0.15, TAU_IND: 0.9,      // the share of a farming people's food that goes through markets (rents, taxes, the towns' food), and an industrial people's
   L_CORR: 1500,                    // km: the weather's correlation length (a year's harvest anomalies, ρ = e^{−d/L_CORR}; rough, from memory)
@@ -134,19 +135,22 @@ export function dijkstra(g, cost, src, dist, pred, heap, owner = null, own = nul
 /**
  * Markets [a, b)'s Dijkstras on a layer's edge costs (Routes.layer, and the pool's kernel): each one's
  * paths into its row of pred (n each) and its costs to every market into its row of D (nm each).
+ * Uses an indexed 4-ary min-heap (decrease-key in place, zero stale pops) and Float32 dist/keys.
  */
 export function layerCells(x, a, b) {
   const { off, nbr, cost, mk, D, pred, n, nm } = x;
-  const dist = new Float64Array(n), cap = off[n] + n + 1, K = new Float64Array(cap), V = new Int32Array(cap);
+  const dist = new Float32Array(n), K = new Float32Array(n), V = new Int32Array(n), pos = new Int32Array(n);
   for (let s = a; s < b; s++) {
     const src = mk[s], prOff = s * n;
     dist.fill(Infinity);
+    pos.fill(-1);
     pred.fill(65535, prOff, prOff + n);
     dist[src] = 0;
-    K[0] = 0; V[0] = src;
+    K[0] = 0; V[0] = src; pos[src] = 0;
     let hn = 1;
     while (hn > 0) {
       const u = V[0], d = K[0];
+      pos[u] = -2;
       hn--;
       if (hn > 0) {
         const lk = K[hn], lv = V[hn];
@@ -158,19 +162,27 @@ export function layerCells(x, a, b) {
           const end = c0 + 4 < hn ? c0 + 4 : hn;
           for (let q = c0 + 1; q < end; q++) if (K[q] < ck) { ck = K[q]; c = q; }
           if (ck >= lk) break;
-          K[i] = ck; V[i] = V[c]; i = c;
+          const vc = V[c];
+          K[i] = ck; V[i] = vc; pos[vc] = i; i = c;
         }
-        K[i] = lk; V[i] = lv;
+        K[i] = lk; V[i] = lv; pos[lv] = i;
       }
-      if (d > dist[u]) continue;
       for (let o = off[u], oe = off[u + 1]; o < oe; o++) {
-        const w = nbr[o], nd = d + cost[o];
+        const w = nbr[o];
+        if (pos[w] === -2) continue;
+        const nd = d + cost[o];
         if (nd < dist[w]) {
           dist[w] = nd;
           pred[prOff + w] = u;
-          let i = hn++;
-          while (i > 0) { const p = (i - 1) >> 2; if (K[p] <= nd) break; K[i] = K[p]; V[i] = V[p]; i = p; }
-          K[i] = nd; V[i] = w;
+          let i = pos[w];
+          if (i < 0) i = hn++;
+          while (i > 0) {
+            const p = (i - 1) >> 2;
+            if (K[p] <= nd) break;
+            const vp = V[p];
+            K[i] = K[p]; V[i] = vp; pos[vp] = i; i = p;
+          }
+          K[i] = nd; V[i] = w; pos[w] = i;
         }
       }
     }
@@ -491,10 +503,14 @@ export class Routes {
   reprice(f) {
     if (this.keyOf(f) !== this.key) { this.build(f); return true; }
     this.price(f);
-    const C = this.C, moved = (a, b) => {
+    const C = this.C, expTol = Math.exp(C.TOL_EDGE), moved = (a, b) => {
       if (!b) return 0;
       let k = 0;
-      for (let o = 0; o < a.length; o++) { const x = a[o], y = b[o]; if (x === y) continue; if (!(Math.abs(Math.log(x / y)) <= C.TOL_EDGE)) k++; }
+      for (let o = 0; o < a.length; o++) {
+        const x = a[o], y = b[o];
+        if (x === y) continue;
+        if (!(x > 0 && y > 0 && (x > y ? x <= y * expTol : y <= x * expTol))) k++;
+      }
       return k / a.length;
     };
     let did = false;
@@ -583,8 +599,17 @@ export class Routes {
     const o = a * this.nm + b;
     let x = this.R.S[o];
     if (nu > this.C.NU_MIN) {
-      const y = (this.oc || this.ocean()).R[o], m = x < y ? x : y;
-      x = m - L * Math.log((1 - nu) * Math.exp(-(x - m) / L) + nu * Math.exp(-(y - m) / L));
+      const y = (this.oc || this.ocean()).R[o];
+      if (x !== y) {
+        const invL = 1 / L;
+        if (x < y) {
+          const d = (y - x) * invL;
+          x = d > 16 ? x - L * Math.log(1 - nu) : x - L * Math.log((1 - nu) + nu * fastExpNeg(d));
+        } else {
+          const d = (x - y) * invL;
+          x = d > 16 ? y - L * Math.log(nu) : y - L * Math.log((1 - nu) * fastExpNeg(d) + nu);
+        }
+      }
     }
     return sI > 1e-6 ? (1 - sI) * x + sI * (this.st || this.steam()).R[o] : x;
   }
@@ -629,7 +654,8 @@ export class Routes {
    */
   trade(force = false) {
     const C = this.C, pp = this.pp, nm = this.nm, nL = pp.nL;
-    if (!force && this.tTrade !== null && pp.t - this.tTrade < C.DT_TRADE) return;
+    const dtTrade = pp.econ && pp.econ.on ? C.DT_TRADE : Math.max(C.DT_TRADE, 50);
+    if (!force && this.tTrade !== null && pp.t - this.tTrade < dtTrade) return;
     this.tTrade = pp.t;
     // (Each market's array at the markets' count, which a rebuild changes: one left at the old count read
     // a new market's entries as undefined, NaN in every sum, and the weights' rows i × nm as the wrong pairs.)
@@ -663,51 +689,166 @@ export class Routes {
     const na = act.length;
     const V = sized(this, 'V', Float64Array, nm), Cv = sized(this, 'Cv', Float64Array, nm);
     V.fill(1); Cv.fill(1);
-    const W = sized(this, 'W', Float32Array, nm * nm);
+    const wantW = !!(force || (pp.yrW > 0));
+    const W = wantW ? sized(this, 'W', Float32Array, nm * nm) : null;
     this.flows = [];
     if (!na) return;
     const reach = act.map(k => this.reach(Z[k]));
     const part = this.part && this.part.k.length === nm * C.K_PART ? this.part : (this.part = { k: new Int32Array(nm * C.K_PART), w: new Float32Array(nm * C.K_PART) });
     const pp2 = this.ppart && this.ppart.k.length === nm * C.K_PATH ? this.ppart : (this.ppart = { k: new Int32Array(nm * C.K_PATH), w: new Float32Array(nm * C.K_PATH) });
     part.k.fill(-1); part.w.fill(0); pp2.k.fill(-1); pp2.w.fill(0);
-    // The kernel, symmetric, once a pair.
+    // The kernel, symmetric, once a pair. Pre-extract per-market language & polity state once in O(na).
     const KM = this.KM && this.KM.length >= na * na ? this.KM : (this.KM = new Float32Array(na * na)), RS = this.R.S, ids = pp.ids, pol = pp.pol, nuMin = C.NU_MIN;
-    let RI = null, RO = null;   // the steam's, where a pair has industry; the ocean's, where it navigates
+    KM.fill(0, 0, na * na);
+    const clTrade = ids ? pp.P.CL_TRADE : 0, invClTrade = 1 / (1 + clTrade);
+    const idTor = ids ? pp.P.TOR : 1, halfTor = 0.5 * idTor, invDsim2 = ids ? 1 / (pp.P.D_SIM * pp.P.D_SIM) : 0;
+    const bTrade = pol ? pp.P.B_TRADE : 1, useBorder = !!(pol && bTrade < 1), useLang = !!(ids && clTrade > 0);
+    const lx = useLang ? sized(this, 'mLx', Float64Array, na) : null, ly = useLang ? sized(this, 'mLy', Float64Array, na) : null, lOk = useLang ? sized(this, 'mLok', Uint8Array, na) : null;
+    if (useLang) {
+      const iLead = ids.lead, iX = ids.X;
+      for (let x = 0; x < na; x++) {
+        const li = lead[act[x]], a = li >= 0 ? iLead[li] : -1;
+        if (a >= 0) { lOk[x] = 1; lx[x] = iX[2 * a]; ly[x] = iX[2 * a + 1]; } else lOk[x] = 0;
+      }
+    }
+    const pk0 = useBorder ? sized(this, 'mPk0', Int32Array, na) : null, pk1 = useBorder ? sized(this, 'mPk1', Int32Array, na) : null, pk2 = useBorder ? sized(this, 'mPk2', Int32Array, na) : null;
+    const ps0 = useBorder ? sized(this, 'mPs0', Float64Array, na) : null, ps1 = useBorder ? sized(this, 'mPs1', Float64Array, na) : null, ps2 = useBorder ? sized(this, 'mPs2', Float64Array, na) : null;
+    const pFr = useBorder ? sized(this, 'mPfr', Float64Array, na) : null;
+    if (useBorder) {
+      const pid = pol.id, ps = pol.s, pd = pol.d;
+      for (let x = 0; x < na; x++) {
+        const li = lead[act[x]];
+        if (li < 0) { pk0[x] = -1; pk1[x] = -1; pk2[x] = -1; ps0[x] = ps1[x] = ps2[x] = 0; pFr[x] = 1; continue; }
+        const o3 = 3 * li, invD = pd[li] > 0 ? 1 / pd[li] : 0;
+        const k0 = pid[o3], k1 = k0 >= 0 ? pid[o3 + 1] : -1, k2 = k1 >= 0 ? pid[o3 + 2] : -1;
+        const s0 = k0 >= 0 ? ps[o3] * invD : 0, s1 = k1 >= 0 ? ps[o3 + 1] * invD : 0, s2 = k2 >= 0 ? ps[o3 + 2] * invD : 0;
+        pk0[x] = k0; pk1[x] = k1; pk2[x] = k2; ps0[x] = s0; ps1[x] = s1; ps2[x] = s2;
+        const h = s0 + s1 + s2;
+        pFr[x] = h < 1 ? 1 - h : 0;
+      }
+    }
+    let RI = this.st ? this.R.I : null, RO = this.oc ? this.R.O : null;   // the steam's, where a pair has industry; the ocean's, where it navigates
+    const simpleS = !RO && !RI;
     for (let x = 0; x < na; x++) {
       const i = act[x], ri = reach[x], si = S[i], ni = nu[i], li = lead[i], rowI = i * nm, xna = x * na;
+      const lxi = useLang ? lx[x] : 0, lyi = useLang ? ly[x] : 0, loki = useLang ? lOk[x] : 0;
+      const k0i = useBorder ? pk0[x] : -1, k1i = useBorder ? pk1[x] : -1, k2i = useBorder ? pk2[x] : -1;
+      const s0i = useBorder ? ps0[x] : 0, s1i = useBorder ? ps1[x] : 0, s2i = useBorder ? ps2[x] : 0, fri = useBorder ? pFr[x] : 1;
       KM[xna + x] = 1;
-      for (let y = x + 1; y < na; y++) {
-        const j = act[y], r = ri > reach[y] ? ri : reach[y], s = si > S[j] ? si : S[j], o = rowI + j, v = ni > nu[j] ? ni : nu[j];
-        let k0 = 0;
-        if (r > 0) {
-          const cut = 18 * r;
-          if (s < 1e-6 && v <= nuMin) {
-            const rs = RS[o];
-            if (rs < cut) k0 = Math.exp(-rs / r);
-          } else if (s < 1 - 1e-6) {
-            const rs = RS[o];
-            let ks = rs < cut ? Math.exp(-rs / r) : 0;
-            if (v > nuMin) {
-              const ro = (RO || (RO = this.R.O))[o];
-              ks = (1 - v) * ks + (ro < cut ? v * Math.exp(-ro / r) : 0);
+      if (simpleS) {
+        for (let y = x + 1; y < na; y++) {
+          const j = act[y], r = ri > reach[y] ? ri : reach[y];
+          if (!(r > 0)) continue;
+          const rs = RS[rowI + j];
+          if (!(rs < 18 * r)) continue;
+          const k0 = fastExpNeg(rs / r);
+          let k = k0;
+          if (k0 > 1e-5 && li >= 0) {
+            const lj = lead[j];
+            if (lj >= 0) {
+              if (useLang) {
+                let sim = 1;
+                if (loki && lOk[y]) {
+                  let ddx = lx[y] - lxi, ddy = ly[y] - lyi;
+                  if (ddx > halfTor) ddx -= idTor; else if (ddx < -halfTor) ddx += idTor;
+                  if (ddy > halfTor) ddy -= idTor; else if (ddy < -halfTor) ddy += idTor;
+                  sim = 1 / (1 + (ddx * ddx + ddy * ddy) * invDsim2);
+                }
+                k *= (1 + clTrade * sim) * invClTrade;
+              }
+              if (useBorder) {
+                let same = fri * pFr[y];
+                const k0j = pk0[y];
+                if (k0i >= 0 && k0j >= 0) {
+                  const k1j = pk1[y], k2j = pk2[y];
+                  if (k0i === k0j) same += s0i * ps0[y]; else if (k0i === k1j) same += s0i * ps1[y]; else if (k0i === k2j) same += s0i * ps2[y];
+                  if (k1i >= 0) {
+                    if (k1i === k0j) same += s1i * ps0[y]; else if (k1i === k1j) same += s1i * ps1[y]; else if (k1i === k2j) same += s1i * ps2[y];
+                    if (k2i >= 0) {
+                      if (k2i === k0j) same += s2i * ps0[y]; else if (k2i === k1j) same += s2i * ps1[y]; else if (k2i === k2j) same += s2i * ps2[y];
+                    }
+                  }
+                }
+                k *= bTrade + (1 - bTrade) * (same < 1 ? same : 1);
+              }
             }
-            if (s < 1e-6) k0 = ks;
-            else {
+          }
+          if (k > 0) KM[xna + y] = k;
+        }
+      } else {
+        for (let y = x + 1; y < na; y++) {
+          const j = act[y], r = ri > reach[y] ? ri : reach[y], s = si > S[j] ? si : S[j], o = rowI + j, v = ni > nu[j] ? ni : nu[j];
+          let k0 = 0;
+          if (r > 0) {
+            const cut = 18 * r, invR = 1 / r;
+            if (s < 1e-6 && v <= nuMin) {
+              const rs = RS[o];
+              if (rs < cut) k0 = fastExpNeg(rs * invR);
+            } else if (s < 1 - 1e-6) {
+              const rs = RS[o];
+              let ks = rs < cut ? fastExpNeg(rs * invR) : 0;
+              if (v > nuMin) {
+                const ro = (RO || (RO = this.R.O))[o];
+                ks = (1 - v) * ks + (ro < cut ? v * fastExpNeg(ro * invR) : 0);
+              }
+              if (s < 1e-6) k0 = ks;
+              else {
+                const rii = (RI || (RI = this.R.I))[o];
+                k0 = (1 - s) * ks + (rii < cut ? s * fastExpNeg(rii * invR) : 0);
+              }
+            } else {
               const rii = (RI || (RI = this.R.I))[o];
-              k0 = (1 - s) * ks + (rii < cut ? s * Math.exp(-rii / r) : 0);
+              if (rii < cut) k0 = fastExpNeg(rii * invR);
             }
-          } else {
-            const rii = (RI || (RI = this.R.I))[o];
-            if (rii < cut) k0 = Math.exp(-rii / r);
+          }
+          // A common language eases trade (src/engine/peoples.js, `tradeW`), and a border cuts it.
+          let k = k0;
+          if (k0 > 1e-5 && li >= 0) {
+            const lj = lead[j];
+            if (lj >= 0) {
+              if (useLang) {
+                let sim = 1;
+                if (loki && lOk[y]) {
+                  let ddx = lx[y] - lxi, ddy = ly[y] - lyi;
+                  if (ddx > halfTor) ddx -= idTor; else if (ddx < -halfTor) ddx += idTor;
+                  if (ddy > halfTor) ddy -= idTor; else if (ddy < -halfTor) ddy += idTor;
+                  sim = 1 / (1 + (ddx * ddx + ddy * ddy) * invDsim2);
+                }
+                k *= (1 + clTrade * sim) * invClTrade;
+              }
+              if (useBorder) {
+                let same = fri * pFr[y];
+                const k0j = pk0[y];
+                if (k0i >= 0 && k0j >= 0) {
+                  const k1j = pk1[y], k2j = pk2[y];
+                  if (k0i === k0j) same += s0i * ps0[y]; else if (k0i === k1j) same += s0i * ps1[y]; else if (k0i === k2j) same += s0i * ps2[y];
+                  if (k1i >= 0) {
+                    if (k1i === k0j) same += s1i * ps0[y]; else if (k1i === k1j) same += s1i * ps1[y]; else if (k1i === k2j) same += s1i * ps2[y];
+                    if (k2i >= 0) {
+                      if (k2i === k0j) same += s2i * ps0[y]; else if (k2i === k1j) same += s2i * ps1[y]; else if (k2i === k2j) same += s2i * ps2[y];
+                    }
+                  }
+                }
+                k *= bTrade + (1 - bTrade) * (same < 1 ? same : 1);
+              }
+            }
+          }
+          if (k > 0) KM[xna + y] = k;
+        }
+      }
+    }
+    // Cache-blocked 64x64 transpose of upper triangle to lower triangle (avoids column-strided L1 thrashing).
+    for (let bx = 0; bx < na; bx += 64) {
+      const ex = bx + 64 < na ? bx + 64 : na;
+      for (let by = bx; by < na; by += 64) {
+        const ey = by + 64 < na ? by + 64 : na;
+        for (let x = bx; x < ex; x++) {
+          const xna = x * na, y0 = by > x + 1 ? by : x + 1;
+          for (let y = y0; y < ey; y++) {
+            const v = KM[xna + y];
+            if (v > 0) KM[y * na + x] = v;
           }
         }
-        // A common language eases trade (src/engine/peoples.js, `tradeW`), and a border cuts it.
-        let k = k0;
-        if (k0 > 1e-7 && ids && li >= 0) {
-          const lj = lead[j];
-          if (lj >= 0) k = k0 * ids.tradeW(li, lj) * (pol ? pol.border(li, lj) : 1);
-        }
-        KM[xna + y] = KM[y * na + x] = k;
       }
     }
     // The largest N_FLOW flows, kept in a min-heap (q, i, j) as they come.
@@ -720,7 +861,7 @@ export class Routes {
       for (;;) { let c = 2 * k + 1; if (c >= nf) break; if (c + 1 < nf && fq[c + 1] < fq[c]) c++; if (fq[c] >= q) break; fq[k] = fq[c]; fi[k] = fi[c]; fj[k] = fj[c]; k = c; }
       fq[k] = q; fi[k] = i; fj[k] = j;
     };
-    W.fill(0);
+    if (wantW) W.fill(0);
     const nMeet = this.mNMeet && this.mNMeet.length >= na ? this.mNMeet : (this.mNMeet = new Float64Array(na));
     const nzY = this.mNzY && this.mNzY.length >= na ? this.mNzY : (this.mNzY = new Int32Array(na));
     const nzK = this.mNzK && this.mNzK.length >= na ? this.mNzK : (this.mNzK = new Float32Array(na));
@@ -738,14 +879,23 @@ export class Routes {
       const row = i * nm, invSF = sF > 0 ? 1 / sF : 0;
       const flowMul = (C.TAU_AG + (C.TAU_IND - C.TAU_AG) * S[i]) * F[i];
       if (sF > 0) {
-        for (let t = 0; t < nzN; t++) {
-          const j = act[nzY[t]], wj = nzK[t] * F[j] * invSF, r = rho[row + j];
-          W[row + j] = wj; v2 += wj * wj * (1 - r * r); cw += wj * r;
-          if (j !== i && wj > 1e-4 && r < rhoDraw) keep(flowMul * wj, i, j);
+        if (wantW) {
+          for (let t = 0; t < nzN; t++) {
+            const j = act[nzY[t]], wj = nzK[t] * F[j] * invSF, r = rho[row + j];
+            W[row + j] = wj; v2 += wj * wj * (1 - r * r); cw += wj * r;
+            if (j !== i && wj > 1e-4 && r < rhoDraw) keep(flowMul * wj, i, j);
+          }
+        } else {
+          for (let t = 0; t < nzN; t++) {
+            const j = act[nzY[t]], wj = nzK[t] * F[j] * invSF, r = rho[row + j];
+            v2 += wj * wj * (1 - r * r); cw += wj * r;
+            if (j !== i && wj > 1e-4 && r < rhoDraw) keep(flowMul * wj, i, j);
+          }
         }
         V[i] = v2 + cw * cw; Cv[i] = cw;
       } else {
-        W[row + i] = 1; V[i] = 1; Cv[i] = 1;
+        if (wantW) W[row + i] = 1;
+        V[i] = 1; Cv[i] = 1;
       }
       // The markets met most by trade, for knowledge and crops: each by its kernel × N/(N + N_MEET),
       // as much as a neighbour at most (an isolated market's few dear routes meet it little: shared

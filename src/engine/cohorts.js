@@ -21,6 +21,7 @@
 // don't smear them: a cohort's ages are offset by under a year), its deaths by age along the way,
 // its births into the youngest. Migrants come and go with a schedule of their own (mostly young adults, after Rogers
 // and Castro's, from memory), so a frontier's settlers are young and the places they leave age.
+import { fastExpNeg } from './fastmath.js';
 export const COHORTS = {
   W: 1, K: 101,                    // years a cohort; cohorts (the last is 100 and over)
   J: 8, T_JUV: 3,                  // children's excess over adults' in d₀'s share, and its e-folding in age (yr): ~40% dead by five in the pre-industrial reference
@@ -186,9 +187,13 @@ export function stepTables(dt, shift, T = {}) {
  * step's births sit by their ages. `T` is the step's tables (`stepTables`); `tmp` K values. The
  * shares are left unnormalized: returns their sum, which `settle` divides out.
  */
-export function stepPyramid(c, o, b, dns, m, r, T, tmp) {
+export function stepPyramid(c, o, b, dns, m, r, T, tmp, migOut = null, migIdx = 0) {
   const dt = T.dt, shift = T.shift;
-  if (dt >= COHORTS.T_STABLE) { stableLookup(b, r, c, o); return 1; }
+  if (dt >= COHORTS.T_STABLE) {
+    stableLookup(b, r, c, o);
+    if (migOut) { let mg = 0; for (let k = 0; k < K; k++) mg += c[o + k] * MIG[k]; migOut[migIdx] = mg; }
+    return 1;
+  }
   let cs = 1;   // Σ c SHAPE, the shares summing to one and SHAPE one past the young
   for (let k = 0; k < YOUNG; k++) cs += c[o + k] * (SHAPE[k] - 1);
   const mu0 = cs > 0 && dns > 0 ? dns / cs : 0, adult = mu0 > 0 ? Math.exp(-mu0 * dt) : 1;
@@ -201,7 +206,7 @@ export function stepPyramid(c, o, b, dns, m, r, T, tmp) {
       const v = c[o + k];
       if (v > 0) {
         const dst = k + shift;
-        tmp[dst < K ? dst : K - 1] += v * (mu0 > 0 ? Math.exp(-mu0 * Ta[k]) : 1) * E[e0 + k];
+        tmp[dst < K ? dst : K - 1] += v * (mu0 > 0 ? fastExpNeg(mu0 * Ta[k]) : 1) * E[e0 + k];
       }
     }
     for (let k = YOUNG; k < K; k++) {
@@ -213,7 +218,7 @@ export function stepPyramid(c, o, b, dns, m, r, T, tmp) {
     }
     if (b > 0) {
       const bw = T.bw, ba = T.ba, nb = T.nb;
-      for (let k = 0; k < nb; k++) tmp[k] += b * bw[k] * (mu0 > 0 ? Math.exp(-mu0 * ba[k]) : 1) * BE[e0 + k];
+      for (let k = 0; k < nb; k++) tmp[k] += b * bw[k] * (mu0 > 0 ? fastExpNeg(mu0 * ba[k]) : 1) * BE[e0 + k];
     }
   } else {
     const x = Math.min(ML.n - 1.0001, Math.max(0, (m - ML.lo) / (1 - ML.lo) * (ML.n - 1))), l = x | 0, f = x - l, e0 = l * K, e1 = e0 + K;
@@ -221,7 +226,7 @@ export function stepPyramid(c, o, b, dns, m, r, T, tmp) {
       const v = c[o + k];
       if (v > 0) {
         const dst = k + shift;
-        tmp[dst < K ? dst : K - 1] += v * (mu0 > 0 ? Math.exp(-mu0 * Ta[k]) : 1) * (E[e0 + k] + f * (E[e1 + k] - E[e0 + k]));
+        tmp[dst < K ? dst : K - 1] += v * (mu0 > 0 ? fastExpNeg(mu0 * Ta[k]) : 1) * (E[e0 + k] + f * (E[e1 + k] - E[e0 + k]));
       }
     }
     for (let k = YOUNG; k < K; k++) {
@@ -233,11 +238,17 @@ export function stepPyramid(c, o, b, dns, m, r, T, tmp) {
     }
     if (b > 0) {
       const bw = T.bw, ba = T.ba, nb = T.nb;
-      for (let k = 0; k < nb; k++) tmp[k] += b * bw[k] * (mu0 > 0 ? Math.exp(-mu0 * ba[k]) : 1) * (BE[e0 + k] + f * (BE[e1 + k] - BE[e0 + k]));
+      for (let k = 0; k < nb; k++) tmp[k] += b * bw[k] * (mu0 > 0 ? fastExpNeg(mu0 * ba[k]) : 1) * (BE[e0 + k] + f * (BE[e1 + k] - BE[e0 + k]));
     }
   }
   let sum = 0;
-  for (let k = 0; k < K; k++) { const v = tmp[k]; c[o + k] = v; sum += v; }
+  if (migOut) {
+    let mg = 0;
+    for (let k = 0; k < K; k++) { const v = tmp[k]; c[o + k] = v; sum += v; mg += v * MIG[k]; }
+    migOut[migIdx] = mg;
+  } else {
+    for (let k = 0; k < K; k++) { const v = tmp[k]; c[o + k] = v; sum += v; }
+  }
   return sum > 0 ? sum : 1;
 }
 
@@ -248,23 +259,23 @@ export function stepPyramid(c, o, b, dns, m, r, T, tmp) {
  */
 export function settle(c, o, sum, N, dN, out) {
   const inv = sum > 0 && Number.isFinite(sum) ? 1 / sum : 1, w0 = COHORTS.WORK[0], w1 = COHORTS.WORK[1];
-  let sen = 0, work = 0, tot = 0;
+  let sen = 0, work = 0, mig = 0, tot = 0;
   // By mass: the stayers' cohorts and the migrants' (out where dN < 0), renormalized; none left, the migrants'.
   const Ns = N > 0 ? N * inv : 0, mv = dN > 1e-12 || dN < -1e-12 ? dN : 0;
   for (let k = 0; k < K; k++) {
     let v = Ns * c[o + k] + mv * MIG[k];
     if (v < 0) v = 0;
-    c[o + k] = v; tot += v; sen += v * SEN[k];
+    c[o + k] = v; tot += v; sen += v * SEN[k]; mig += v * MIG[k];
     if (k >= w0 && k < w1) work += v;
   }
   if (tot > 0 && Number.isFinite(tot)) {
     const r = 1 / tot;
     for (let k = 0; k < K; k++) c[o + k] *= r;
-    out.sen = sen * r; out.work = work * r;
+    out.sen = sen * r; out.work = work * r; out.mig = mig * r;
   } else {
-    sen = 0; work = 0;
-    for (let k = 0; k < K; k++) { const v = MIG[k]; c[o + k] = v; sen += v * SEN[k]; if (k >= w0 && k < w1) work += v; }
-    out.sen = sen; out.work = work;
+    sen = 0; work = 0; mig = 0;
+    for (let k = 0; k < K; k++) { const v = MIG[k]; c[o + k] = v; sen += v * SEN[k]; mig += v * v; if (k >= w0 && k < w1) work += v; }
+    out.sen = sen; out.work = work; out.mig = mig;
   }
   return out;
 }

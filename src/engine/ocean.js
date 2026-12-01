@@ -184,11 +184,11 @@ export class Ocean {
     }
     bn = Math.sqrt(bn) || 1;
     let rho = 1, alpha = 1, omega = 1;
-    // Warm-started, at most 120 iterations a cycle: the basins change slowly, and the
+    // Warm-started, at most 80 iterations a cycle: the basins change slowly, and the
     // next cycle carries on from here.
-    const maxIt = this.solvedOnce ? 120 : 600;
+    const maxIt = this.solvedOnce ? 80 : 400;
     this.solvedOnce = true;
-    const tolBn2 = (1e-5 * bn) * (1e-5 * bn);
+    const tolBn2 = (1e-4 * bn) * (1e-4 * bn);
     for (let it = 0; it < maxIt; it++) {
       let rn = 0;
       for (let m = 0; m < nSea; m++) { const i = seaIdx[m]; rn += r0[i] * r[i]; }
@@ -329,7 +329,9 @@ export class Ocean {
       }
       invA[i] = 1 / a; bBase[i] = b; wSelf[i] = self;
     }
-    for (let sweep = 0; sweep < 12; sweep++) {
+    const nSweeps = this.sstWarm ? 8 : 12;
+    this.sstWarm = true;
+    for (let sweep = 0; sweep < nSweeps; sweep++) {
       const ord = order[sweep & 3];
       for (let k = 0; k < n; k++) {
         const i = ord[k];

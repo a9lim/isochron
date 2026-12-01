@@ -227,6 +227,7 @@ import { Polities, KP as KPOL } from './polities.js';
 import { Classes } from './classes.js';
 import { Pathogens } from './pathogens.js';
 import { COHORTS, MIG, stableMig, stable, stableLookup, stepPyramid, stepTables, ageClock, settle, reference } from './cohorts.js';
+import { fastExpNeg, fastSig, fastPartialG } from './fastmath.js';
 
 export const PEOPLE = {
   // Habitat (synthesis)
@@ -819,7 +820,7 @@ export const PEOPLE = {
   T_WILD: 30,                      // years abandoned fields take to go back to the wild (old fields reforest in decades, from memory)
   MACH_FLOOR: 1e-3,                // the machines' footprint everywhere on living land (mines, roads, then machines wherever there is room), against its mean
   // Stepping
-  T_ROUTES: 1000, T_ROUTES_IND: 25,   // years between the routes' rereadings (src/engine/routes.js `reprice`: the land, the winds, currents, sea ice and rivers, the works), and once industry builds railways
+  T_ROUTES: 1000, T_ROUTES_IND: 40,   // years between the routes' rereadings (src/engine/routes.js `reprice`: the land, the winds, currents, sea ice and rivers, the works), and once industry builds railways
   DT_MAX: 500, DZ_MAX: 0.05, DT_MIN: 1e-5, NSUB_MAX: 4, NSUB_IND: 48,   // the spread's most substeps a step, before industry and after (its mobility needs them in the economy's 10-year steps)
   DT_EARLY: 2000,                  // the step's most before the people tip (the forager era, where nothing moves faster; after it, longer steps let several farming origins fire at once)
   T_FINE: 300,                     // years past the dial over which a step is at most a year (the ending's slow parts resolve)
@@ -830,7 +831,7 @@ export const PEOPLE = {
 const ZN = ['Af', 'Am', 'Aw', 'As', 'BW', 'BS', 'Cf', 'Cs', 'Cw', 'Df', 'Ds', 'Dw', 'ET', 'EF'];
 const KINDS = ['T', 'C', 'P', 'G', 'R'];   // the land's works: terraces, canals (water control), paddies, granaries, roads
 const R = 6371, YEAR_S = 3.156e7, AREA_M2 = 4 * Math.PI * (R * 1e3) ** 2;
-const sig = x => 1 / (1 + Math.exp(-x));
+const sig = fastSig;
 const T_SEA = 25;      // years a sea crossing's settlers' seasoning is read for (`diffuse`)
 /**
  * A soft ceiling: x/(1 + (x/c)^p)^{1/p}, linear well below c, approaching c above (synthesis).
@@ -975,14 +976,14 @@ export function demography(N, K, yg, dt, P, sigma = 0, store = 0, bf = 1, real =
   let m, ms;
   if (yp === 0 && med === 0) { m = 1; ms = 1; }
   else {
-    m = P.M_MIN + (1 - P.M_MIN) * Math.exp(-yp / P.Y_D - P.U_MED * med);
+    m = P.M_MIN + (1 - P.M_MIN) * fastExpNeg(yp / P.Y_D + P.U_MED * med);
     ms = Math.pow(m, P.M_SEN);
   }
   const dis = m * path;
   const cityTerm = city > 0 ? P.D_CITY * city * ((m - P.M_MIN) / (1 - P.M_MIN)) ** 2 : 0;
-  const age = (aging !== null ? ms * aging : (yp > 0 ? P.AGE * (1 - Math.exp(-yp / P.Y_AGE)) : 0)) + cityTerm + heat + m * exPath;
+  const age = (aging !== null ? ms * aging : (yp > 0 ? P.AGE * (1 - fastExpNeg(yp / P.Y_AGE)) : 0)) + cityTerm + heat + m * exPath;
   const floor = m * P.D_LO + age;
-  if (!(K > 1e-9)) { out.N = N * Math.exp(-dt / 20); out.b = b; out.d = 0.05; out.famine = 0; out.m = ms; out.floor = floor; out.dis = dis; return out; }
+  if (!(K > 1e-9)) { out.N = N * fastExpNeg(dt / 20); out.b = b; out.d = 0.05; out.famine = 0; out.m = ms; out.floor = floor; out.dis = dis; return out; }
   let r, a;
   if (N <= K) { r = b - floor; a = m * (P.B_PRE - P.D_LO) / K; }
   else { r = b - m * P.B_PRE - age + P.F_FAM; a = P.F_FAM / K; }
@@ -993,11 +994,11 @@ export function demography(N, K, yg, dt, P, sigma = 0, store = 0, bf = 1, real =
     let tot = 0;
     if (ph < 1) {
       const ys = y * sigma;
-      tot += (1 - ph) * (ys > 1e-9 ? ys * partialG(u / ys) : (u > 0 ? u : 0));
+      tot += (1 - ph) * (ys > 1e-9 ? ys * fastPartialG(u / ys) : (u > 0 ? u : 0));
     }
     if (ph > 0) {
       const ys = y * real.s, um = u - y * real.m;
-      tot += ph * (ys > 1e-9 ? ys * partialG(um / ys) : (um > 0 ? um : 0));
+      tot += ph * (ys > 1e-9 ? ys * fastPartialG(um / ys) : (um > 0 ? um : 0));
     }
     const diff = tot - (u > 0 ? u : 0);
     if (diff > 0) { dv = P.F_FAM * diff; r -= dv; }
@@ -1320,7 +1321,7 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, eff = 1, Efood 
     // All the robots run unless fewer running makes measurably more (a part in 10⁶): where energy
     // binds, output barely moves with them, and the search's pick was rounding (past the dial,
     // the running share wandered 0.3–1 and the fleet's building with it).
-    let best = outAt(urMax), ur = urMax;
+    let best = outAt(urMax, true), ur = urMax, wroteUr = true;
     const better = (x, y) => x.Y > y.Y * (1 + 1e-6);
     if (urMax > 0 && better(outAt(urMax * (1 - 1e-3)), best)) {
       let a = 0, b = urMax;
@@ -1331,10 +1332,10 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, eff = 1, Efood 
         else { b = x2; x2 = x1; f2 = f1; x1 = b - g * (b - a); f1 = outAt(x1).Y; }
       }
       const opt = outAt(0.5 * (a + b));
-      if (better(opt, best)) { ur = 0.5 * (a + b); best = opt; }
+      if (better(opt, best)) { ur = 0.5 * (a + b); best = opt; wroteUr = false; }
     }
     const { T, Ypot, Eo, Y } = best, run = { c: uc, r: ur, q: uq };
-    outAt(ur, true);
+    if (!wroteUr) outAt(ur, true);
     // Where the robots work: on Earth those its own economy needs (earthBots), the rest off-world
     // as it opens (where they're counted and drawn; launch is no bind, so space solar's building
     // draws on the whole fleet, as Earth's power does).
@@ -1344,9 +1345,12 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, eff = 1, Efood 
     // materials carry their energy, so a unit of capital costs 1 + em M_K λ_E.
     // Each market's: its bundle's share and its energy's worth; the world's the output's and the need's means.
     let sKY = 0, lw = 0, nw = 0;
+    const wErho = Math.pow(wE, 1 / rho), invEym = 1 / eYM;
     for (let m = 0; m < nm; m++) {
       const q = mo.q[m], k = q > 0 ? (1 - wE) / (1 - wE + wE * Math.exp(Math.min(rho * Math.log(q), 700))) : 0;
-      const l = (q > 0 ? energyCES(q, P.SIGMA_E, wE) / q : Math.pow(wE, 1 / rho)) * (1 - k) / eYM;
+      const Xm = chi[m] * Ypot;
+      const ce = q > 0 ? (Xm > 0 ? mo.Y[m] / Xm : energyCES(q, P.SIGMA_E, wE)) : 0;
+      const l = (q > 0 ? ce / q : wErho) * (1 - k) * invEym;
       mo.sKL[m] = k; mo.lam[m] = l; sKY += k * mo.Y[m]; lw += l * mo.need[m]; nw += mo.need[m];
     }
     const q0 = Ypot > 0 ? Eo / (eYM * Ypot) : 0, sKL = Y > 0 ? sKY / Y : 0;
@@ -1423,9 +1427,15 @@ export function industrialStep(E, { Lh, z, za = z, A: Aw = null, eff = 1, Efood 
   };
   let st = plan(Math.min(E.sInv ?? sv, sv));
   if (Math.abs(st.sReal - st.s) > 1e-5) {
-    let a = 0, b = sv;
-    for (let k = 0; k < 24; k++) { const m = 0.5 * (a + b), x = plan(m); if (x.sReal > m) a = m; else b = m; }
-    st = plan(0.5 * (a + b));
+    // sReal(s) is non-increasing in s, so [min(s, sReal), max(s, sReal)] brackets the fixed point.
+    let a = Math.max(0, Math.min(st.s, st.sReal)), b = Math.min(sv, Math.max(st.s, st.sReal));
+    let solved = false;
+    for (let k = 0; k < 24; k++) {
+      const m = 0.5 * (a + b), x = plan(m);
+      if (Math.abs(x.sReal - m) <= 1e-5 || b - a <= 1e-6) { st = x; solved = true; break; }
+      if (x.sReal > m) a = m; else b = m;
+    }
+    if (!solved) st = plan(0.5 * (a + b));
   }
   const { Y, Ypot, Eo, T, run, Er, Es, Eu, Ef, sup, need, Ie, Ies, Iq, Ir, Irob, wf, wc, ApE, ApS } = st, avail = Ypot > 0 ? Y / Ypot : 1;
   { let g = 0, gp = 0, nw = 0, ng = 0; for (let m = 0; m < nm; m++) { g += mo.gap[m]; gp += mo.gap[m] * phi[m]; nw += mo.need[m]; ng += mo.need[m] * gam[m]; } mk.phiG = g > 0 ? gp / g : phiF; mk.gR0 = nw > 0 ? ng / nw : 1; }   // where the next fossil plants would stand; surface solar's reach
@@ -1510,6 +1520,8 @@ export class People {
     // the aging it adds to the crude death rate, and its workers' share.
     const KC = COHORTS.K, ref = stable(this.P.B_PRE, 0);
     this.pyr = new Float64Array(KC * nL); for (let c = 0; c < nL; c++) this.pyr.set(ref, KC * c);
+    let refMig = 0; for (let k = 0; k < KC; k++) refMig += ref[k] * MIG[k];
+    this.migW = new Float64Array(nL).fill(refMig);
     this.bR = new Float64Array(nL).fill(this.P.B_PRE); this.gR = new Float64Array(nL);   // each cell's births and growth a year, the last step's (3d's hump reads the stable pyramid at them)
     this.senRef = reference(this.P).sen; this.sen = new Float64Array(nL).fill(this.senRef); this.aging = new Float64Array(nL); this.lfp = new Float64Array(nL).fill(this.P.LFP);
     this.works = new Float64Array(nL);   // learning's works a cell (person-years, `stocks`)
@@ -1809,64 +1821,84 @@ export class People {
    */
   stocks(dt) {
     const P = this.P, H = this.H, nL = this.nL, Ntot = this.Ntot, z = this.zc;
+    const ew = Math.exp(-dt / P.T_WORK), ec = Math.exp(-dt / P.T_CANAL), wk = this.wk, wl = this.wol;
+    const ew1 = P.T_WORK * (1 - ew), ec1 = P.T_CANAL * (1 - ec);
+    const wkT = wk.T, wkC = wk.C, wkP = wk.P, wkG = wk.G, wkR = wk.R;
+    const wTerr = P.W_TERR, wCanal = P.W_CANAL, wPaddy = P.W_PADDY, wGran = P.W_GRAN, wRoad = P.W_ROAD;
+    const area = H.area, terrPot = H.terrPot, irrPot = H.irrPot, irrQ = H.irrQ, irrT = H.irrT, irrW = H.irrW;
+    const wCap = H.wCap, aqR = H.aqR, need = H.need, gDry = H.gDry, Pa = H.Pa, sfp = H.sfp, clim = H.clim;
+    const padPot = H.padPot, aridS = H.aridS, sLeach = H.sLeach, alive = H.alive, bS = H.bS, bH = H.b;
+    const fArr = this.f, saltArr = this.salt, aqArr = this.aq, wDraw = this.wDraw, ind = this.ind, econOn = this.econ.on;
+    const uSent = this.uSent, pkg = this.pkg, pkgs = this.packages, lift = this.lift || 0;
+    const invTauA = 1 / SOIL.TAU_A, wPump = P.W_PUMP, tPump = P.T_PUMP, invTPump = 1 / tPump, wpTp = wPump * tPump;
+    const fWell = P.F_WELL, pIrr = P.P_IRR;
     const logi = (M, R, h) => { const r = R - h; if (!(M > 0)) return 0; if (Math.abs(r) < 1e-12) return M / (1 + R * M * dt); const e = Math.exp(Math.max(-60, Math.min(60, r * dt))); return r * M * e / (r + R * M * (e - 1)); };
     for (let c = 0; c < nL; c++) {
-      if (!H.alive[c]) continue;
-      const N = Ntot[c];
+      if (!alive[c]) continue;
+      const N = Ntot[c], ac = area[c], fc = fArr[c];
       if (this.mega[c] > 0) {
         const zz = z ? z[c] : 0, ez = ex(P.THETA * zz), PF = ez / (1 + (ez - 1) / P.CAP_F);
-        const rho = N / H.area[c] * (1 - this.f[c]), h = P.H_MEGA * this.naive[c] * Math.min(3, rho / P.B0) * PF / P.CAP_F;
+        const rho = N / ac * (1 - fc), h = P.H_MEGA * this.naive[c] * Math.min(3, rho / P.B0) * PF / P.CAP_F;
         const m = logi(this.mega[c], P.R_MEGA, h);
         this.mega[c] = m < P.M_EXT ? 0 : m;
       }
-      // Herds: the stock's share of what its grass and fodder could keep, logistic at R_HERD less the
-      // die-offs (`herdYears`), exact; with people or without (the domesticates gone feral on empty grass).
       if (this.anim[c] > 0) this.herdM[c] = logi(this.herdM[c], P.R_HERD, this.hLoss[c]);
-      // The canals' salt, exactly, on the canals as the step finds them: s* = a/(a + b), approached at a + b.
-      if (H.irrPot[c] > 0 || this.salt[c] > 0) {
-        const a = P.R_SALT * this.built(c, 'C') * (this.f[c] > 0 ? 1 : 0) * H.aridS[c], b = H.sLeach[c], sx = a + b > 0 ? a / (a + b) : 0;
-        this.salt[c] = sx + (this.salt[c] - sx) * Math.exp(-(a + b) * dt);
+      const ip0 = irrPot[c], wcc0 = wkC[c];
+      const builtC0 = wcc0 > 0 && ip0 > 0 ? Math.min(1, wcc0 / (wCanal * ac * ip0)) : 0;
+      if (ip0 > 0 || saltArr[c] > 0) {
+        const a = P.R_SALT * builtC0 * (fc > 0 ? 1 : 0) * aridS[c], b = sLeach[c], sx = a + b > 0 ? a / (a + b) : 0;
+        saltArr[c] = sx + (saltArr[c] - sx) * Math.exp(-(a + b) * dt);
       }
-      // Works: learning's by F_LEARN of the city people's labour; the land's by the cities' labour
-      // sent back to it (`feed`) and, with industry, by its capital (`regional`), each kind as far as its
-      // room is unfilled; each decaying over T_WORK (exact; a kind past its room isn't built). Labour the
-      // land can't use goes to learning.
-      const ew = Math.exp(-dt / P.T_WORK), ec = Math.exp(-dt / P.T_CANAL), wk = this.wk, lab = this.landLab[c] + this.landCap[c];
-      // Farmers' own labour (batch 4c, Boserup's): S_FARM of the farmers' year, as far as crowding presses,
-      // into their terraces, water control and paddies.
-      const wl = this.wol, o5 = 5 * c, wsum = wl[o5] + wl[o5 + 1] + wl[o5 + 2] + wl[o5 + 3] + wl[o5 + 4];
-      const labF = this.f[c] > 0 && wsum > 0 && this.K[c] > 0 ? P.S_FARM * N * wl[o5 + 3] / wsum * Math.min(1, N / this.K[c]) : 0;
+      const lab = this.landLab[c] + this.landCap[c];
+      const o5 = 5 * c, wsum = wl[o5] + wl[o5 + 1] + wl[o5 + 2] + wl[o5 + 3] + wl[o5 + 4];
+      const labF = fc > 0 && wsum > 0 && this.K[c] > 0 ? P.S_FARM * N * wl[o5 + 3] / wsum * Math.min(1, N / this.K[c]) : 0;
       let build = this.city ? P.F_LEARN * P.S_WORK * this.city[c] : 0;
-      if (lab > 0 || labF > 0 || wk.T[c] > 0 || wk.C[c] > 0 || wk.P[c] > 0 || wk.G[c] > 0 || wk.R[c] > 0) {
-        let gs = 0;
-        const gap = this.gapW || (this.gapW = { T: 0, C: 0, P: 0, G: 0, R: 0 });
-        for (const k of KINDS) { const r = this.workRoom(c, k); gap[k] = Math.max(0, r - wk[k][c]); gs += gap[k]; }
-        const gF = gap.T + gap.C + gap.P;
-        for (const k of KINDS) {
-          const e = k === 'C' ? ec : ew, T = k === 'C' ? P.T_CANAL : P.T_WORK;
-          const b = (gs > 0 ? lab * gap[k] / gs : 0) + (gF > 0 && (k === 'T' || k === 'C' || k === 'P') ? labF * gap[k] / gF : 0), w = wk[k][c] * e + b * T * (1 - e), r = this.workRoom(c, k);
-          wk[k][c] = b > 0 ? Math.min(w, Math.max(r, wk[k][c] * e)) : w;
-        }
+      if (lab > 0 || labF > 0 || wkT[c] > 0 || wcc0 > 0 || wkP[c] > 0 || wkG[c] > 0 || wkR[c] > 0) {
+        const rT = wTerr * ac * terrPot[c];
+        const rC = wCanal * ac * ip0 * (1 - saltArr[c]);
+        const pq = pkg[c], rP = pq >= 0 && padPot[c] > 0 ? wPaddy * ac * padPot[c] * (pkgs[pq].pad || 0) : 0;
+        const rG = fc > 0 ? wGran * N : 0;
+        const rR = uSent ? wRoad * ac * uSent[c] : 0;
+        const gT = rT > wkT[c] ? rT - wkT[c] : 0;
+        const gC = rC > wcc0 ? rC - wcc0 : 0;
+        const gP = rP > wkP[c] ? rP - wkP[c] : 0;
+        const gG = rG > wkG[c] ? rG - wkG[c] : 0;
+        const gR = rR > wkR[c] ? rR - wkR[c] : 0;
+        const gF = gT + gC + gP, gs = gF + gG + gR;
+        const invGs = gs > 0 ? lab / gs : 0, invGF = gF > 0 ? labF / gF : 0;
+        { const b = gT * (invGs + invGF), w0 = wkT[c] * ew, w = w0 + b * ew1; wkT[c] = b > 0 ? (w < (rT > w0 ? rT : w0) ? w : (rT > w0 ? rT : w0)) : w; }
+        { const b = gC * (invGs + invGF), w0 = wcc0 * ec, w = w0 + b * ec1; wkC[c] = b > 0 ? (w < (rC > w0 ? rC : w0) ? w : (rC > w0 ? rC : w0)) : w; }
+        { const b = gP * (invGs + invGF), w0 = wkP[c] * ew, w = w0 + b * ew1; wkP[c] = b > 0 ? (w < (rP > w0 ? rP : w0) ? w : (rP > w0 ? rP : w0)) : w; }
+        { const b = gG * invGs, w0 = wkG[c] * ew, w = w0 + b * ew1; wkG[c] = b > 0 ? (w < (rG > w0 ? rG : w0) ? w : (rG > w0 ? rG : w0)) : w; }
+        { const b = gR * invGs, w0 = wkR[c] * ew, w = w0 + b * ew1; wkR[c] = b > 0 ? (w < (rR > w0 ? rR : w0) ? w : (rR > w0 ? rR : w0)) : w; }
         if (!(gs > 0)) build += lab;
       }
-      // The aquifer under the wells (batch 4c): its recharge r, its own outflow aq/τ and the wells' draw, the
-      // share υ of their reach water control uses × (F_WELL r + pumps' aq/T_PUMP), linear in the store, exact;
-      // the draw's mean over the step is written back to the planet's (live). Then water control's room anew.
-      if (H.wCap[c] > 0) {
-        // υ: water control's share of its sources' reach in use, × the share of the wells' reach their room takes.
-        const r = H.aqR[c], tot = H.irrQ[c] + H.irrT[c] + H.irrW[c], a0 = this.aq[c];
-        // The pumps draw the store over T_PUMP (linear in it) where it's short of W_PUMP a year, W_PUMP (a constant draw) where it isn't.
-        const pump = Math.max(this.ind[c], this.modern(c)) * (this.lift || 0), lin = a0 < P.W_PUMP * P.T_PUMP, cap = (P.F_WELL * r + pump * Math.min(a0 / P.T_PUMP, P.W_PUMP)) * 1e-3;
-        const u = tot > 0 && cap > 0 ? this.built(c, 'C') * Math.min(1, H.wCap[c] / tot) * Math.min(1, H.irrW[c] * H.need[c] / cap) : 0;
-        const k = 1 / SOIL.TAU_A + (lin ? u * pump / P.T_PUMP : 0), as = (r * (1 - u * P.F_WELL) - (lin ? 0 : u * pump * P.W_PUMP)) / k;
+      const wc = wCap[c];
+      if (wc > 0) {
+        const r = aqR[c], tot = irrQ[c] + irrT[c] + irrW[c], a0 = aqArr[c];
+        const wcc1 = wkC[c], builtC1 = wcc1 > 0 && ip0 > 0 ? Math.min(1, wcc1 / (wCanal * ac * ip0)) : 0;
+        const pump = econOn && lift > 0 ? Math.max(ind[c], this.modern(c)) * lift : 0;
+        const lin = a0 < wpTp, cap = (fWell * r + pump * (lin ? a0 * invTPump : wPump)) * 1e-3;
+        const u = builtC1 > 0 && tot > 0 && cap > 0 ? builtC1 * Math.min(1, wc / tot) * Math.min(1, irrW[c] * need[c] / cap) : 0;
+        const k = invTauA + (lin ? u * pump * invTPump : 0), as = (r * (1 - u * fWell) - (lin ? 0 : u * pump * wPump)) / k;
         const e = Math.exp(-k * dt), a1 = Math.max(0, as + (a0 - as) * e), am = as + (a0 - as) * (1 - e) / (k * dt);
-        this.aq[c] = a1; this.wDraw[c] = Math.max(0, u * (P.F_WELL * r + pump * (lin ? am / P.T_PUMP : P.W_PUMP)));
-        this.water(c);
+        aqArr[c] = a1; wDraw[c] = Math.max(0, u * (fWell * r + pump * (lin ? am * invTPump : wPump)));
+        // Inline water(c): update irrW, irrPot, and clim[4*c+2] (skip Math.log when watered share didn't move).
+        const cap1 = (fWell * r + pump * Math.min(a1 * invTPump, wPump)) * 1e-3;
+        const iw1 = Math.min(wc, gDry[c] * cap1 / need[c]);
+        const ip1 = Math.min(wc, irrQ[c] + irrT[c] + iw1);
+        irrW[c] = iw1; irrPot[c] = ip1;
+        const wat1 = wcc1 > 0 && ip1 > 0 ? ip1 * Math.min(1, wcc1 / (wCanal * ac * ip1)) : 0;
+        const wat0 = wcc0 > 0 && ip0 > 0 ? ip0 * builtC0 : 0;
+        if (wat1 !== wat0 || ip1 !== ip0) {
+          const val = Pa[c] + (sfp[c] + wat1) * pIrr;
+          clim[4 * c + 2] = Math.log(val > 10 ? val : 10);
+        }
       }
-      if (build > 0 || this.works[c] > 0) this.works[c] = this.works[c] * ew + build * P.T_WORK * (1 - ew);
-      if (H.bS[c] > 0) {
-        const zz = z ? z[c] : 0, cons = Math.exp(-Math.max(0, zz - P.Z_IND - 1) / P.Z_CONS);
-        const h = (N > 0 ? P.H_FISH * Math.min(1, N / Math.max(1e-9, H.area[c] * H.b[c] * P.CAP_F)) : 0) + P.H_FISH_IND * this.ind[c] * cons;
+      if (build > 0 || this.works[c] > 0) this.works[c] = this.works[c] * ew + build * ew1;
+      if (bS[c] > 0) {
+        const zz = z ? z[c] : 0, cons = fastExpNeg(Math.max(0, zz - P.Z_IND - 1) / P.Z_CONS);
+        const h = (N > 0 ? P.H_FISH * Math.min(1, N / Math.max(1e-9, ac * bH[c] * P.CAP_F)) : 0) + P.H_FISH_IND * ind[c] * cons;
         this.fish[c] = logi(this.fish[c], P.R_FISH, h);
       }
     }
@@ -2375,17 +2407,162 @@ export class People {
    * then h̄ (1 − ln f), less what tillage has taken from the fields beyond the cell's mean (`dField`).
    */
   fieldSoil(c) { return Math.max(0, this.soil[c] * (1 - Math.log(Math.max(this.f[c], 0.02))) - this.dField[c]); }
-  soilYield(c) { const P = this.P; return P.Y_STONY + (1 - P.Y_STONY) * (1 - Math.exp(-this.fieldSoil(c) / P.H_YIELD)); }
+  soilYield(c) { const P = this.P; return P.Y_STONY + (1 - P.Y_STONY) * (1 - fastExpNeg(this.fieldSoil(c) / P.H_YIELD)); }
   capacity() {
-    const P = this.P, nL = this.nL, N = this.Ntot, Z = this.zc;
+    const P = this.P, H = this.H, nL = this.nL, N = this.Ntot, Z = this.zc, K = this.K, K2 = this.K2, eg = P.F_SAP;
+    const f = this.f, ind = this.ind, econOn = this.econ.on;
     // K at each cell's own knowledge, and K2 at the best anywhere people live (what their migrants
-    // could make of a cell: the spread's weights; crowding uses K).
-    let zb = 0;
-    for (let c = 0; c < nL; c++) if (N[c] > 0 && Z[c] > zb) zb = Z[c];
-    this.capAt(Z, this.K, P.F_SAP); this.capAt(null, this.K2, P.F_SAP, zb);
+    // could make of a cell: the spread's weights; crowding uses K), fused into one pass.
+    let zb = 0, fed = 0;
+    const zl = this.zl, medF = this.medF || 0, zMod = P.Z_MOD, invWMod = 1 / P.W_MOD;
+    if (econOn) {
+      for (let c = 0; c < nL; c++) {
+        const nc = N[c];
+        if (nc > 0) {
+          if (Z[c] > zb) zb = Z[c];
+          const mc = medF * fastSig((zl[c] - zMod) * invWMod);
+          fed += nc * (ind[c] > mc ? ind[c] : mc);
+        }
+      }
+    } else {
+      for (let c = 0; c < nL; c++) if (N[c] > 0 && Z[c] > zb) zb = Z[c];
+    }
+    const fert = Math.max(0.5, 1 + P.CO2_FERT * Math.log(this.co2 / P.CO2_0));
+    const lift = econOn ? softMin((this.econ.sup || 0) / Math.max(1, P.E_AG * fed), 1, 4) : 0;
+    this.lift = lift;
+    // Hoist all zConst (zb) quantities for K2 out of the loop.
+    const ezC = ex(P.THETA * zb), pfC = ezC / (1 + (ezC - 1) / P.CAP_F);
+    const xFarmC = ex(P.THETA * (zb - P.Z_FARM));
+    const capBaseC = xFarmC / (1 + (xFarmC - 1) / P.CAP_A);
+    const capIC = lift > 0 ? softMin(xFarmC, P.CAP_A * P.LIFT_MAX, 1) : 0;
+    const seedC = 1 / (P.R_SEED0 * Math.exp(Math.min(Math.max(0, zb - P.Z_FARM) / P.Z_R, 50)));
+    const keepC = this.keepRate(zb);
+    const zhC = zb - P.Z_HERD, xhC = ex(P.THETA * (zhC > 0 ? zhC : 0));
+    const rewild1 = 1 - this.rewild, boiled1 = 1 - this.boiled;
+    const herdBaseC = fastSig(zhC / P.W_HERD) * xhC / (1 + (xhC - 1) / P.CAP_H) * rewild1;
+    const migFarm = zb >= P.Z_FARM;
+    const alive = H.alive, pathH = H.path, bL = H.bL, bS = H.bS, herdH = H.herd, area = H.area, Tc = H.Tc;
+    const sfp = H.sfp, afp = H.afp, aPad = H.aPad, aup = H.aup, phi = H.phi, phiFP = H.phiFP, phiPad = H.phiPad;
+    const rot = H.rot, gapFP = H.gapFP, gapUp = H.gapUp, irrPot = H.irrPot, padPot = H.padPot, arable = H.arable, terrPot = H.terrPot;
+    const habA = H.habA, anim = this.anim, herdM = this.herdM, soil = this.soil, dField = this.dField, salt = this.salt;
+    const goods = this.goods, mega = this.mega, fish = this.fish, fC = this.classes.fC, pkg = this.pkg, pkgs = this.packages;
+    const wkT = this.wk.T, wkC = this.wk.C, wkP = this.wk.P, wkG = this.wk.G;
+    const hEc = this.hEc, labH = this.labH, Ksyn = this.Ksyn, wol = this.wol, herdS = this.herdS, Kown = this.Kown;
+    const handsArr = this.hands || (this.hands = new Float64Array(nL));
+    const meatDen = 1 / (1 + P.MEAT * P.MG_REF), invY_D = 1 / P.Y_D, invWCold = 1 / P.W_COLD, invWHerd = 1 / P.W_HERD;
+    const invZR = 1 / P.Z_R, invZKeep = 1 / P.Z_KEEP, invHYield = 1 / P.H_YIELD;
+    const tCold0 = P.T_COLD0, kCold = P.K_COLD, zFarm = P.Z_FARM, zHerd = P.Z_HERD, theta = P.THETA;
+    const capF = P.CAP_F, capA = P.CAP_A, capH = P.CAP_H, liftMax = capA * P.LIFT_MAX;
+    const rSeed0 = P.R_SEED0, lKeepMin = P.L_KEEP_MIN, lKeepDiff = P.L_KEEP - lKeepMin, gK = P.G_K;
+    const tract = P.TRACT, manure = P.MANURE, yStony = P.Y_STONY, yStony1 = 1 - yStony;
+    const wTerr = P.W_TERR, wCanal = P.W_CANAL, wPaddy = P.W_PADDY, wGran = P.W_GRAN;
+    const coldShift2 = tCold0 - kCold * zb, pathP = P.PATH, uMed = P.U_MED, meatP = P.MEAT, migrF = P.MIGR_F, migrS = P.MIGR_S;
+    const fastKept = (G, l) => { const x = l * G; return x > 1e-4 ? (1 - fastExpNeg(x)) / x : 1 - 0.5 * x; };
+    for (let c = 0; c < nL; c++) {
+      if (!alive[c]) { K[c] = 0; K2[c] = 0; continue; }
+      const z1 = Z[c], ac = area[c], nc = N[c], fc0 = f[c], ic = ind[c];
+      const modC = econOn ? medF * fastSig((zl[c] - zMod) * invWMod) : 0;
+      const an = anim[c] > 0 ? anim[c] * herdM[c] * habA[c] : 0;
+      const yg = nc > 0 ? goods[c] / nc : 0;
+      const sick = pathH[c] > 0 ? (yg <= 0 && modC === 0 ? 1 + pathP * pathH[c] : 1 + pathP * pathH[c] * fastExpNeg((yg > 0 ? yg : 0) * invY_D + uMed * modC)) : 1;
+      const invSick = 1 / sick;
+      const ez1 = ex(theta * z1), pf1 = ez1 / (1 + (ez1 - 1) / capF);
+      const forageBase = bL[c] * (1 + meatP * mega[c]) * meatDen * eg;
+      const forage1 = forageBase * pf1, forage2 = forageBase * pfC;
+      const o5 = 5 * c;
+      const seaBase = bS[c] * fish[c] * eg * fC[o5 + 2];
+      const sea1 = seaBase * pf1, sea2 = seaBase * pfC;
+      let herd1 = 0, herd2 = 0;
+      if (an > 0 && herdH[c] > 0) {
+        const hhAn = herdH[c] * an * fC[o5 + 1];
+        const zh1 = z1 - zHerd, xh1 = ex(theta * (zh1 > 0 ? zh1 : 0));
+        herd1 = fastSig(zh1 * invWHerd) * xh1 / (1 + (xh1 - 1) / capH) * rewild1 * hhAn;
+        herd2 = herdBaseC * hhAn;
+      }
+      let farm1 = 0, farm2 = 0, hands1 = 1, fc2 = fc0;
+      if (fc0 > 0) {
+        const x1 = ex(theta * (z1 - zFarm));
+        const capBase1 = x1 / (1 + (x1 - 1) / capA);
+        const capI1 = lift > 0 ? softMin(x1, liftMax, 1) : 0;
+        const dz1 = z1 > zFarm ? z1 - zFarm : 0;
+        const seed1 = 1 / (rSeed0 * Math.exp(dz1 * invZR < 50 ? dz1 * invZR : 50));
+        const kr1 = lKeepMin + lKeepDiff * fastExpNeg(dz1 * invZKeep);
+        const anTract = 1 + tract * an;
+        const cap1 = capBase1 * anTract, cap2 = capBaseC * anTract;
+        const im = ic > modC ? ic : modC, imLift = lift > 0 ? im * lift : 0;
+        const PA1 = imLift > 0 && capI1 > cap1 ? cap1 + imLift * (capI1 - cap1) : cap1;
+        const PA2 = imLift > 0 && capIC > cap2 ? cap2 + imLift * (capIC - cap2) : cap2;
+        hands1 = (cap1 / PA1) * (1 - ic);
+        const gRoom = wGran * nc, gBuilt = wkG[c] > 0 && gRoom > 0 ? (wkG[c] < gRoom ? wkG[c] / gRoom : 1) : 0;
+        const gFac = 1 - gK * gBuilt, l1 = kr1 * gFac, l2 = keepC * gFac;
+        // Shared field yield geometry & fertility for fc0 > 0 (identical between K and K2).
+        const s = sfp[c], f1 = fc0 < s ? fc0 : s;
+        const ip = irrPot[c], wcc = wkC[c], wat = wcc > 0 && ip > 0 ? ip * Math.min(1, wcc / (wCanal * ac * ip)) : 0;
+        const rem1 = fc0 > s ? fc0 - s : 0, f2 = rem1 < wat ? rem1 : wat;
+        const pq = pkg[c], pr = pq >= 0 && padPot[c] > 0 ? padPot[c] * (pkgs[pq].pad || 0) : 0;
+        const pad = pr > 0 && wkP[c] > 0 ? pr * Math.min(1, wkP[c] / (wPaddy * ac * pr)) : 0;
+        const rem2 = rem1 > f2 ? rem1 - f2 : 0, f3 = rem2 < pad ? rem2 : pad, f4 = rem2 > f3 ? rem2 - f3 : 0;
+        const xFert = imLift, mAn = manure * an;
+        const pFP = phiFP[c], qFP = pFP + (1 - pFP) * mAn, fw = qFP + (1 - qFP) * xFert;
+        const pPd = phiPad[c], qPd = pPd + (1 - pPd) * mAn, fPd = qPd + (1 - qPd) * xFert;
+        const pUp = phi[c], qUp = pUp + (1 - pUp) * mAn, fUp = qUp + (1 - qUp) * xFert;
+        const fs0 = soil[c] * (1 - Math.log(fc0 > 0.02 ? fc0 : 0.02)) - dField[c];
+        const sy = yStony + yStony1 * (1 - fastExpNeg((fs0 > 0 ? fs0 : 0) * invHYield));
+        const yFP = (f1 + f2 * (1 - salt[c])) * afp[c] * fw;
+        const yUP = (f3 * aPad[c] * fPd + f4 * aup[c] * fUp) * sy;
+        const rotC = rot[c], gFP = gapFP[c], gUp = gapUp[c];
+        const fy1 = l1 > 0 ? yFP * fastKept(gFP, l1 * rotC) + yUP * fastKept(gUp, l1 * rotC) : yFP + yUP;
+        const fy2 = l2 > 0 ? yFP * fastKept(gFP, l2 * rotC) + yUP * fastKept(gUp, l2 * rotC) : yFP + yUP;
+        const sh = this.suitHere(c), fC3 = fC[o5 + 3] * fert * sh;
+        farm1 = fy1 * PA1 * (1 - seed1) * fC3;
+        farm2 = fy2 * PA2 * (1 - seedC) * fC3;
+      } else if (migFarm) {
+        const bT = wkT[c] > 0 && terrPot[c] > 0 ? Math.min(1, wkT[c] / (wTerr * ac * terrPot[c])) : 0;
+        const up0 = (arable[c] > sfp[c] ? arable[c] - sfp[c] : 0) + terrPot[c] * bT;
+        const ip = irrPot[c], wcc = wkC[c], wat = wcc > 0 && ip > 0 ? ip * Math.min(1, wcc / (wCanal * ac * ip)) : 0;
+        const ar = Math.min(1, arable[c] + terrPot[c] * bT + (wat > up0 ? wat - up0 : 0));
+        fc2 = migrF * ar;
+        if (fc2 > 0) {
+          const cap2 = capBaseC * (1 + tract * an);
+          const im = ic > modC ? ic : modC, imLift = lift > 0 ? im * lift : 0;
+          const PA2 = imLift > 0 && capIC > cap2 ? cap2 + imLift * (capIC - cap2) : cap2;
+          const gRoom = wGran * nc, gBuilt = wkG[c] > 0 && gRoom > 0 ? (wkG[c] < gRoom ? wkG[c] / gRoom : 1) : 0;
+          const l2 = keepC * (1 - gK * gBuilt);
+          const s = sfp[c], f1 = fc2 < s ? fc2 : s;
+          const rem1 = fc2 > s ? fc2 - s : 0, f2 = rem1 < wat ? rem1 : wat;
+          const pq = pkg[c], pr = pq >= 0 && padPot[c] > 0 ? padPot[c] * (pkgs[pq].pad || 0) : 0;
+          const pad = pr > 0 && wkP[c] > 0 ? pr * Math.min(1, wkP[c] / (wPaddy * ac * pr)) : 0;
+          const rem2 = rem1 > f2 ? rem1 - f2 : 0, f3 = rem2 < pad ? rem2 : pad, f4 = rem2 > f3 ? rem2 - f3 : 0;
+          const mAn = manure * an;
+          const pFP = phiFP[c], qFP = pFP + (1 - pFP) * mAn, fw = qFP + (1 - qFP) * imLift;
+          const pPd = phiPad[c], qPd = pPd + (1 - pPd) * mAn, fPd = qPd + (1 - qPd) * imLift;
+          const pUp = phi[c], qUp = pUp + (1 - pUp) * mAn, fUp = qUp + (1 - qUp) * imLift;
+          const fs0 = soil[c] * (1 - Math.log(0.02)) - dField[c];
+          const sy = yStony + yStony1 * (1 - fastExpNeg((fs0 > 0 ? fs0 : 0) * invHYield));
+          const rotC = rot[c], lr2 = l2 * rotC;
+          const kf2 = l2 > 0 ? fastKept(gapFP[c], lr2) : 1, ku2 = l2 > 0 ? fastKept(gapUp[c], lr2) : 1;
+          const fy2 = (f1 + f2 * (1 - salt[c])) * afp[c] * fw * kf2 + (f3 * aPad[c] * fPd + f4 * aup[c] * fUp) * sy * ku2;
+          farm2 = fy2 * migrS * PA2 * fert * (1 - seedC) * fC[o5 + 3];
+        }
+      }
+      const envBase = hEc[c] * labH[c], syn = Ksyn[c] * boiled1, tcc = Tc[c];
+      const cold1 = fastSig((tcc - (tCold0 - kCold * z1)) * invWCold);
+      const cold2 = fastSig((tcc - coldShift2) * invWCold);
+      const envF1 = envBase * cold1, envA1 = envF1 * ac, envA2 = envBase * cold2 * ac;
+      const L1 = (1 - fc0) * (forage1 > herd1 ? forage1 : herd1), farmS1 = farm1 * invSick;
+      const L2 = (1 - fc2) * (forage2 > herd2 ? forage2 : herd2), farmS2 = farm2 * invSick;
+      const k1 = envA1 * (L1 + sea1 + farmS1) + syn;
+      K[c] = k1;
+      K2[c] = envA2 * (L2 + sea2 + farmS2) + syn;
+      const hs = herd1 > 0 ? fastSig(Math.log(herd1 / (forage1 > 1e-12 ? forage1 : 1e-12)) * (1 / 0.3)) : 0;
+      herdS[c] = (1 - fc0) * hs * envF1;
+      Kown[c] = k1;
+      wol[o5] = envA1 * L1 * (1 - hs); wol[o5 + 1] = envA1 * L1 * hs; wol[o5 + 2] = envA1 * sea1; wol[o5 + 3] = envA1 * farmS1; wol[o5 + 4] = syn;
+      handsArr[c] = hands1;
+    }
     // The archaic peoples' share of the land's food (batch 4c, `archaics`): each eats K_a/K of a modern's room.
     if (this.archN > 0) {
-      const A = this.arch, K = this.K, K2 = this.K2;
+      const A = this.arch;
       for (let c = 0; c < nL; c++) {
         if (!(A[c] > 0)) continue;
         const ka = this.Ka[c] = this.isle[c] ? this.archCap(c) : 0, km = this.Kma[c] = K[c];
@@ -2446,7 +2623,7 @@ export class People {
         farm = this.fieldYield(c, fc, l) * (fc === fc0 ? this.suitHere(c) : P.MIGR_S) * PA * fert * (1 - seed);
       }
       const nc = Ntot[c], yg = nc > 0 ? goods[c] / nc : 0;
-      const sick = pathH[c] > 0 ? (yg <= 0 && modC === 0 ? 1 + P.PATH * pathH[c] : 1 + P.PATH * pathH[c] * Math.exp(-(yg > 0 ? yg : 0) * invY_D - P.U_MED * modC)) : 1;
+      const sick = pathH[c] > 0 ? (yg <= 0 && modC === 0 ? 1 + P.PATH * pathH[c] : 1 + P.PATH * pathH[c] * fastExpNeg((yg > 0 ? yg : 0) * invY_D + P.U_MED * modC)) : 1;
       const forage = bL[c] * (1 + P.MEAT * mega[c]) * meatDen * PF * eg;
       let herd = 0;
       const an = herdH[c] > 0 ? this.animHere(c) : 0;
@@ -2566,11 +2743,11 @@ export class People {
   /** The paddied share of the cell: paddies' room as far as their works fill it. */
   paddied(c) { const r = this.padRoom(c); return r > 0 ? r * this.built(c, 'P') : 0; }
   /** A store's loss a year at knowledge z: L_KEEP at farming's start, e-fold less per Z_KEEP, to L_KEEP_MIN. */
-  keepRate(z) { const P = this.P; return P.L_KEEP_MIN + (P.L_KEEP - P.L_KEEP_MIN) * Math.exp(-Math.max(0, z - P.Z_FARM) / P.Z_KEEP); }
+  keepRate(z) { const P = this.P; return P.L_KEEP_MIN + (P.L_KEEP - P.L_KEEP_MIN) * fastExpNeg(Math.max(0, z - P.Z_FARM) / P.Z_KEEP); }
   /** The animals kept here against a full herd of a full set of domesticates: their availability × the herd's share × what the tropics' trypanosomes leave. */
   animHere(c) { return this.anim[c] > 0 ? this.anim[c] * this.herdM[c] * this.H.habA[c] : 0; }
   /** The years of food kept against bad years (`demography`'s store): the granary's room past the season's need, S_MAX + 1 − G of a year (G the fields' gap: a single harvest's S_MAX), as knowledge builds it. */
-  reserve(c, fc, z) { const P = this.P; return fc * Math.max(0, P.S_MAX + 1 - this.H.gapY[c]) * (1 - Math.exp(-Math.max(0, z - P.Z_FARM) / P.Z_STORE)) * (1 + P.G_X * this.built(c, 'G')) * (1 + P.G_STATE * this.pol.held(c)); }
+  reserve(c, fc, z) { const P = this.P; return fc * Math.max(0, P.S_MAX + 1 - this.H.gapY[c]) * (1 - fastExpNeg(Math.max(0, z - P.Z_FARM) / P.Z_STORE)) * (1 + P.G_X * this.built(c, 'G')) * (1 + P.G_STATE * this.pol.held(c)); }
   /** The share of the cell under crops this year (the rest of the farmed share fallow). */
   cropped(c) { const f = this.f[c], s = this.H.sfp[c], w = Math.min(Math.max(0, f - s), this.watered(c)), p = Math.min(Math.max(0, f - s - w), this.paddied(c)); return (Math.min(f, s) + w) * this.fertility(c, this.H.phiFP[c]) + p * this.fertility(c, this.H.phiPad[c]) + Math.max(0, f - s - w - p) * this.fertility(c); }
   /**
@@ -2598,7 +2775,7 @@ export class People {
     const ic = this.ind ? this.ind[c] : 0;
     if (!(ic > 0)) return pq._s0[c];
     const w = 1 + this.P.BREED * ic;
-    return Math.exp(-0.5 * pq._d2[c] / (w * w));
+    return fastExpNeg(0.5 * pq._d2[c] / (w * w));
   }
   /**
    * The suitability of the crops farmed here, as farmers have bred them to the place since they took
@@ -2610,7 +2787,9 @@ export class People {
     const q = this.pkg[c];
     if (q < 0) return 0;
     const s = this.suit(q, c), P = this.P;
-    return s > 0 ? Math.pow(s, Math.max(P.A_ADAPT, Math.exp(-Math.max(0, this.t - this.pkgT[c]) / P.T_ADAPT))) : 0;
+    if (!(s > 0)) return 0;
+    const e = fastExpNeg(Math.max(0, this.t - this.pkgT[c]) / P.T_ADAPT);
+    return Math.pow(s, e > P.A_ADAPT ? e : P.A_ADAPT);
   }
   /** The species' contact length at the step's time (km, at z = 0): a logistic from L_S0 toward L_SMAX, e-fold per T_S at first. */
   clockL(t = this.t) { const P = this.P; return P.L_SMAX / (1 + (P.L_SMAX / P.L_S0 - 1) * Math.exp(-t / P.T_S)); }
@@ -2621,7 +2800,7 @@ export class People {
   modern(c) { const P = this.P; return this.econ.on ? (this.medF || 0) * sig((this.zl[c] - P.Z_MOD) / P.W_MOD) : 0; }
   Dz(z) { const P = this.P; return softMin(P.D0 * Math.exp(Math.min(P.D_Z * z, 300)), P.D_MAX, 4) + P.D_IND * sig((z - P.Z_IND) / 0.5); }
   /** The sea's reach (km) at production z: rafts and boats along coasts, then the open ocean. */
-  seaReach(z) { const P = this.P; return z >= P.Z_BOAT ? P.L_SEA0 + P.L_SEA * (1 - Math.exp(-Math.max(0, z) / P.Z_SEA)) + P.L_OCEAN * this.nav(z) : 0; }
+  seaReach(z) { const P = this.P; return z >= P.Z_BOAT ? P.L_SEA0 + P.L_SEA * (1 - fastExpNeg(Math.max(0, z) / P.Z_SEA)) + P.L_OCEAN * this.nav(z) : 0; }
   /**
    * A stranger from place c's medicine (batch 4b): demography's mortality factor at its income and medicine,
    * M_MIN + (1 − M_MIN) e^{−y/Y_D − U_MED med}, × 1 − F_QUIN σ((z_L − Z_QUIN)/W_QUIN), quinine's and
@@ -2630,7 +2809,7 @@ export class People {
    */
   mortF(c) {
     const P = this.P, n = this.Ntot[c], y = n > 0 ? Math.max(0, this.goods[c] / n) : 0;
-    return (P.M_MIN + (1 - P.M_MIN) * Math.exp(-y / P.Y_D - P.U_MED * this.modern(c))) * (1 - P.F_QUIN * sig((this.zl[c] - P.Z_QUIN) / P.W_QUIN));
+    return (P.M_MIN + (1 - P.M_MIN) * fastExpNeg(y / P.Y_D + P.U_MED * this.modern(c))) * (1 - P.F_QUIN * sig((this.zl[c] - P.Z_QUIN) / P.W_QUIN));
   }
   /** Deep-sea navigation at production z (0–1): the open ocean's logistic past Z_OCEAN, for the voyages, the trade's ocean legs (src/engine/routes.js) and the states' reach by sail (src/engine/polities.js). */
   nav(z) { const P = this.P; return sig((z - P.Z_OCEAN) / P.W_OCEAN); }
@@ -2692,12 +2871,13 @@ export class People {
       // (demography takes a total that isn't finite as none: said here, where it arose)
       if (this.debug && !Number.isFinite(famine)) throw new Error(`growth: famine at ${c} = ${famine} (N ${Nt}, K ${Kh}, goods ${this.goods[c]}, σ ${sg}, store ${st}, years ${real ? `φ ${real.phi} m ${real.m} s ${real.s}` : 'none'}, the years' moments ${this.yr ? this.yr.map(a => a[c]).join(' ') : '–'} over ${this.yrW}, pool ${tp ? `${tp.pool} τ ${tp.tau} market ${tp.k} mean ${this.yrM ? this.yrM[tp.k] : '–'}` : '–'}, harvest ${this.harvestCoef(c, fc).join(' ')}, sR ${this.H.sR[c]}) at t ${this.t.toFixed(1)}; not finite there: ${this.unfinite(c)}`);
       this.famine += famine * Nt;
-      this.bR[c] = bc; this.gR[c] = Nn > 0 ? Math.log(Nn / Nt) / dt : 0;
+      const gr = Nn > 0 ? Math.log(Nn / Nt) / dt : 0;
+      this.bR[c] = bc; this.gR[c] = gr;
       this.classes.accrue(c, Math.max(0, dc - floor), famine, dt);
       // The pyramid over the step: births, the deaths past senescence (the total's, less the pyramid's
       // own senescence under medicine), the step's growth.
-      if (this.pyrStale && !longStep) { stableLookup(bc, Nn > 0 ? Math.log(Nn / Nt) / dt : 0, this.pyr, COHORTS.K * c); this.pyrSum[c] = 1; }
-      else if (!longStep) this.pyrSum[c] = stepPyramid(this.pyr, COHORTS.K * c, bc, dc - mc * this.sen[c], mc, Nn > 0 ? Math.log(Nn / Nt) / dt : 0, pyT, this.pyrTmp);
+      if (this.pyrStale && !longStep) { stableLookup(bc, gr, this.pyr, COHORTS.K * c); this.pyrSum[c] = 1; this.migW[c] = stableMig(bc, gr); }
+      else if (!longStep) this.pyrSum[c] = stepPyramid(this.pyr, COHORTS.K * c, bc, dc - mc * this.sen[c], mc, gr, pyT, this.pyrTmp, this.migW, c);
       Ntot[c] = Nn > 1e-6 ? Nn : 0;
     }
     this.classes.tAcc += dt;
@@ -2717,6 +2897,7 @@ export class People {
     for (let c = 0; c < nL && !longStep; c++) {
       if (!(Ntot[c] > 0) && !(Ng[c] > 0)) continue;
       settle(this.pyr, KC * c, ps[c], Ng[c], Ntot[c] - Ng[c], po); ps[c] = 1;
+      this.migW[c] = po.mig;
       this.sen[c] = po.sen;
       this.aging[c] = Math.max(0, po.sen - this.senRef);   // aging lifts the crude rate (× medicine); a young frontier's few old are already in D_LO
       this.lfp[c] = P.LFP * po.work / COHORTS.W_REF;
@@ -2735,7 +2916,8 @@ export class People {
     // kept (`places`, every DT_PLACES years once anyone farms); and learning's share of the cell's ideas,
     // by the share of its minds fed by others, its city dwellers' and its elite's (TILT).
     if (this.packages.length) {
-      if (this.tPlaces == null || this.t - this.tPlaces >= P.DT_PLACES) this.places();
+      const dtPlaces = this.econ.on ? P.DT_PLACES : Math.max(P.DT_PLACES, 100);
+      if (this.tPlaces == null || this.t - this.tPlaces >= dtPlaces) this.places();
       const u = this.cityShare, S = this.city, sc = this.uScale || (this.uScale = new Float64Array(nL)), eP = this.classes.eP;
       let wN = 0, nN = 0;
       for (let c = 0; c < nL; c++) {
@@ -2822,112 +3004,228 @@ export class People {
     let zmax = 0;
     for (let c = 0; c < nL; c++) if (N[c] > 0 && Z[c] > zmax) zmax = Z[c];
     const Dm = this.Dz(zmax), reach = this.seaReach(zmax);
+    // Cache land-edge row sums once per graph F; only sea-hop edges depend on reach.
+    let rowLand = this.rowLand;
+    if (!rowLand || this.rowLandF !== F) {
+      rowLand = this.rowLand = new Float64Array(nL);
+      this.rowLandF = F;
+      const hops = [];
+      for (let e = 0; e < F.m; e++) {
+        if (F.hop[e]) hops.push(e);
+        else { const k = F.k[e]; rowLand[F.a[e]] += k; rowLand[F.b[e]] += k; }
+      }
+      this.rowHops = Int32Array.from(hops);
+    }
     const row = this.row || (this.row = new Float64Array(nL));
-    row.fill(0);
-    for (let e = 0; e < F.m; e++) {
-      const k = F.hop[e] ? (reach > 0 ? Math.exp(-F.k[e] / reach) : 0) : F.k[e];
-      row[F.a[e]] += k; row[F.b[e]] += k;
+    row.set(rowLand);
+    if (reach > 0) {
+      const rh = this.rowHops, invR = 1 / reach;
+      for (let i = 0; i < rh.length; i++) {
+        const e = rh[i], k = fastExpNeg(F.k[e] * invR);
+        row[F.a[e]] += k; row[F.b[e]] += k;
+      }
     }
     // The leaving places' weight of those of an age to migrate against their stable pyramid's at their own
     // births and growth (the emigration hump: a cohort's bulge, 1 for a population at its rates), and its most,
-    // for the step's bound.
-    const mA = this.migA || (this.migA = new Float64Array(nL)), KC = COHORTS.K, pyr = this.pyr;
+    // for the step's bound. Uses precomputed this.migW (updated during stepPyramid / settle).
+    const mA = this.migA || (this.migA = new Float64Array(nL)), migW = this.migW;
     let mMax = 1;
-    for (let c = 0; c < nL; c++) { if (!(N[c] > 0)) { mA[c] = 1; continue; } let s = 0; for (let k = 0; k < KC; k++) s += pyr[KC * c + k] * MIG[k]; mA[c] = s / stableMig(this.bR[c], this.gR[c]); if (mA[c] > mMax) mMax = mA[c]; }
-    let worst = 0;
-    for (let c = 0; c < nL; c++) worst = Math.max(worst, 2 * Dm * mMax * row[c] / H.area[c]);
-    // At most NSUB_MAX substeps: past that, migration is held to what the step can carry stably
-    // (people then track capacity faster than they could walk, which is the case it matters).
-    const need = dt * worst / 0.4, nsub = Math.max(1, Math.min(this.econ.on ? this.P.NSUB_IND : this.P.NSUB_MAX, Math.ceil(need))), h = dt / nsub;
-    const kScale = need > nsub ? nsub / need : 1;
+    for (let c = 0; c < nL; c++) {
+      if (!(N[c] > 0)) { mA[c] = 1; continue; }
+      const v = migW[c] / stableMig(this.bR[c], this.gR[c]);
+      mA[c] = v;
+      if (v > mMax) mMax = v;
+    }
+    let worst0 = 0;
+    const area = H.area;
+    for (let c = 0; c < nL; c++) { const w = 2 * Dm * mMax * row[c] / area[c]; if (w > worst0) worst0 = w; }
+    const maxSub = this.econ.on ? this.P.NSUB_IND : this.P.NSUB_MAX;
+    const need0 = dt * worst0 / 0.4, nsub0 = Math.max(1, Math.min(maxSub, Math.ceil(need0)));
     const dN = this.dN || (this.dN = new Float64Array(nL)), dZ = this.dZ || (this.dZ = new Float64Array(nL)), dL = this.dZL || (this.dZL = new Float64Array(nL));
-    // People spread down one potential (batch 3d), crowding against real income, u = N/(K + goods): food a
-    // person before industry, and goods with it after (toward the ideal free distribution: Fretwell and
-    // Lucas, from memory), across each edge at the harmonic mean of its ends' income per km², so a cell
-    // that can hold no one takes no one, and a rich cell whose births have fallen doesn't drain into
-    // poorer ones. With capacity even it is Fisher's diffusion. K here is the capacity at the best
-    // knowledge (K2: migrants carry it), for crowding and weights alike, so the explicit step's bound
-    // holds. Into a schooled place across a border × 1 − (1 − B_MIG) × its schooling; between peoples ×
-    // (1 + K_CHAIN likeness)/(1 + K_CHAIN); from each place × its weight of those of an age to migrate.
     const u = this.dens || (this.dens = new Float64Array(nL)), kd = this.kden || (this.kden = new Float64Array(nL));
     const Dc = this.dcell || (this.dcell = new Float64Array(nL)), D0 = this.Dz(0);
     const nmin = this.nmin || (this.nmin = H.area.map(a => this.P.N_MIN * a));
-    // Only what the step can reach moves: people cross one edge a substep, by land (across the sea
-    // only between coasts both settled), so after s substeps they lie within s rings of where they
-    // were. The edges with an end within nsub − 1 rings are all that carry anyone, in their order
-    // (the same sums as over every edge); their cells are within nsub rings.
-    const { cells: act, nc: na, edges: ae, ne } = this.reach(N, nsub);
+    const { cells: act, nc: na, edges: ae, ne } = this.reach(N, nsub0);
     const gd = this.goods, Y2 = this.dY2 || (this.dY2 = new Float64Array(nL));
-    for (let q = 0; q < na; q++) { const c = act[q]; Y2[c] = K2[c] + (gd ? Math.max(0, gd[c]) : 0); kd[c] = Y2[c] / H.area[c]; }
-    // Each edge's coefficient, kScale × k × ρ, with its ends: computed once per step (a substep's mixing
-    // barely moves the knowledge the law reads, and its laws cost ~10× the flux), with settlers' states
-    // crossing once at the step's end when nsub > 1.
-    const lump = nsub > 1, pol = this.pol, T = ids.T, eps = this.P.ID_EPS;
+    for (let q = 0; q < na; q++) { const c = act[q]; Y2[c] = K2[c] + (gd ? Math.max(0, gd[c]) : 0); kd[c] = Y2[c] / area[c]; Dc[c] = N[c] > 0 ? this.Dz(Z[c]) : D0; }
+    // Build edge coefficients once per step, separating land edges [0, nxLand) from sea hops [nxLand, nx),
+    // and compute the exact local CFL outflow rate max_c (Σ xk * g / Y2[c]) to avoid loose global worst-case substeps.
+    const pol = this.pol, T = ids.T, eps = this.P.ID_EPS;
     const xs = this.dEdges || (this.dEdges = { e: new Int32Array(F.m), c: new Int32Array(F.m), d: new Int32Array(F.m), k: new Float64Array(F.m), fw: new Float64Array(F.m), bk: new Float64Array(F.m), gc: new Float64Array(F.m), gd: new Float64Array(F.m) });
     const xe = xs.e, xc = xs.c, xd = xs.d, xk = xs.k, fw = xs.fw, bk = xs.bk, gC = xs.gc, gD = xs.gd, Fa = F.a, Fb = F.b, Fk = F.k, Fh = F.hop;
     const nat = pol ? pol.nat : null, P = this.P, kch = P.K_CHAIN, pg = this.pathogens, sea = this.dSea && this.dSea.length === 2 * F.m ? this.dSea : (this.dSea = new Float64Array(2 * F.m).fill(1));
     const seaT = this.dSeaT && this.dSeaT.length === F.m ? this.dSeaT : (this.dSeaT = new Float64Array(F.m).fill(-Infinity));
+    const rateC = this.dRate || (this.dRate = new Float64Array(nL));
+    for (let q = 0; q < na; q++) rateC[act[q]] = 0;
+    const hopTmp = this.dHopTmp || (this.dHopTmp = []);
+    hopTmp.length = 0;
     let nx = 0;
+    const inv1pKch = 1 / (1 + kch), bMig1 = 1 - P.B_MIG;
+    // Pre-extract learned identity coords once for fast inline ids.sim(c, d) across all active edges.
+    const lX = this.dLX || (this.dLX = new Float64Array(nL)), lY = this.dLY || (this.dLY = new Float64Array(nL)), lOk = this.dLOk || (this.dLOk = new Uint8Array(nL));
+    const iLead = ids.lead, iX = ids.X, TOR = P.TOR, halfTor = 0.5 * TOR, invDsim2 = 1 / (P.D_SIM * P.D_SIM);
+    if (kch > 0) {
+      for (let q = 0; q < na; q++) {
+        const c = act[q], a = iLead[c];
+        if (a >= 0) { lOk[c] = 1; lX[c] = iX[2 * a]; lY[c] = iX[2 * a + 1]; } else lOk[c] = 0;
+      }
+    }
+    for (let x = 0; x < ne; x++) {
+      const e = ae[x];
+      if (Fh[e]) { hopTmp.push(e); continue; }
+      const c = Fa[e], d = Fb[e], kc = kd[c], kk = kd[d], rho = kc > 0 && kk > 0 ? 2 * kc * kk / (kc + kk) : 0;
+      if (!(rho > 0)) continue;
+      const k = Math.sqrt(Dc[c] * Dc[d]) * Fk[e];
+      let ch = 1;
+      if (kch > 0) {
+        let sm = 1;
+        if (lOk[c] && lOk[d]) {
+          let ddx = lX[d] - lX[c], ddy = lY[d] - lY[c];
+          if (ddx > halfTor) ddx -= TOR; else if (ddx < -halfTor) ddx += TOR;
+          if (ddy > halfTor) ddy -= TOR; else if (ddy < -halfTor) ddy += TOR;
+          sm = 1 / (1 + (ddx * ddx + ddy * ddy) * invDsim2);
+        }
+        ch = (1 + kch * sm) * inv1pKch;
+      }
+      const bc = pol && nat && nat[c] > 0 ? pol.border(c, d, 1 - bMig1 * nat[c]) : 1, bd = pol && nat && nat[d] > 0 ? pol.border(c, d, 1 - bMig1 * nat[d]) : 1;
+      const gc = bc * mA[d], gdd = bd * mA[c], coeff = k * rho * ch;
+      xe[nx] = e; xc[nx] = c; xd[nx] = d; xk[nx] = coeff; gC[nx] = gc; gD[nx] = gdd; fw[nx] = 0; bk[nx] = 0;
+      if (Y2[c] > 1e-12) rateC[c] += coeff * gdd / Y2[c];
+      if (Y2[d] > 1e-12) rateC[d] += coeff * gc / Y2[d];
+      nx++;
+    }
+    const nxLand = nx;
+    for (let hi = 0; hi < hopTmp.length; hi++) {
+      const e = hopTmp[hi], c = Fa[e], d = Fb[e], kc = kd[c], kk = kd[d], rho = kc > 0 && kk > 0 ? 2 * kc * kk / (kc + kk) : 0;
+      if (!(rho > 0)) continue;
+      const r = this.seaReach(0.5 * (Z[c] + Z[d]));
+      if (!(r > 0)) continue;
+      const k = Math.sqrt(Dc[c] * Dc[d]) * fastExpNeg(Fk[e] / r);
+      let ch = 1;
+      if (kch > 0) {
+        let sm = 1;
+        if (lOk[c] && lOk[d]) {
+          let ddx = lX[d] - lX[c], ddy = lY[d] - lY[c];
+          if (ddx > halfTor) ddx -= TOR; else if (ddx < -halfTor) ddx += TOR;
+          if (ddy > halfTor) ddy -= TOR; else if (ddy < -halfTor) ddy += TOR;
+          sm = 1 / (1 + (ddx * ddx + ddy * ddy) * invDsim2);
+        }
+        ch = (1 + kch * sm) * inv1pKch;
+      }
+      const bc = pol && nat && nat[c] > 0 ? pol.border(c, d, 1 - bMig1 * nat[c]) : 1, bd = pol && nat && nat[d] > 0 ? pol.border(c, d, 1 - bMig1 * nat[d]) : 1;
+      let gc = bc * mA[d], gdd = bd * mA[c];
+      if (pg.live.length && N[c] >= nmin[c] && N[d] >= nmin[d]) {
+        if (!(this.t - seaT[e] < T_SEA)) { sea[2 * e] = pg.seasoning(d, c, this.mortF(d)); sea[2 * e + 1] = pg.seasoning(c, d, this.mortF(c)); seaT[e] = this.t; }
+        gc *= sea[2 * e]; gdd *= sea[2 * e + 1];
+      }
+      const coeff = k * rho * ch;
+      xe[nx] = e; xc[nx] = c; xd[nx] = d; xk[nx] = coeff; gC[nx] = gc; gD[nx] = gdd; fw[nx] = 0; bk[nx] = 0;
+      if (Y2[c] > 1e-12) rateC[c] += coeff * gdd / Y2[c];
+      if (Y2[d] > 1e-12) rateC[d] += coeff * gc / Y2[d];
+      nx++;
+    }
+    let maxRate = 0;
+    for (let q = 0; q < na; q++) { const r = rateC[act[q]]; if (r > maxRate) maxRate = r; }
+    // Keep calibrated kScale when global need0 exceeds maxSub (e.g. pre-industry NSUB_MAX=4),
+    // while using exact local CFL rate to choose the minimum stable substep count nsub.
+    const kScale0 = need0 > maxSub ? maxSub / need0 : 1;
+    const need = dt * kScale0 * maxRate / 0.35, nsub = Math.max(1, Math.min(maxSub, Math.ceil(need))), h = dt / nsub;
+    const kScale = need > nsub ? kScale0 * nsub / need : kScale0, kh = kScale * h;
+    for (let x = 0; x < nx; x++) xk[x] *= kh;
+    const lump = nsub >= 2;
+    const Nbatch = lump ? (this.dNb || (this.dNb = new Float64Array(nL))) : null;
+    const outB = lump ? (this.dOutB || (this.dOutB = new Float64Array(nL))) : null;
+    if (lump) { for (let q = 0; q < na; q++) { const c = act[q]; Nbatch[c] = N[c]; outB[c] = 0; } }
+    const flushBatch = () => {
+      const hasPg = pg.live.length > 0;
+      for (let x = 0; x < nx; x++) {
+        const net = fw[x] - bk[x];
+        if (net === 0) continue;
+        const c = xc[x], d = xd[x], hop = x >= nxLand;
+        if (net > 0) {
+          const t = T[c];
+          if (net > eps * t || !(t > 0)) { ids.carry(d, c, net); if (hasPg) pg.flow(d, c, net); }
+          if (hop && pol) pol.carry(d, c, net);
+        } else {
+          const fl = -net, t = T[d];
+          if (fl > eps * t || !(t > 0)) { ids.carry(c, d, fl); if (hasPg) pg.flow(c, d, fl); }
+          if (hop && pol) pol.carry(c, d, fl);
+        }
+        fw[x] = 0; bk[x] = 0;
+      }
+      if (hasPg) pg.settle(Nbatch);
+      for (let q = 0; q < na; q++) { const c = act[q]; Nbatch[c] = N[c]; outB[c] = 0; }
+    };
     for (let s = 0; s < nsub; s++) {
       for (let q = 0; q < na; q++) { const c = act[q]; dN[c] = 0; dZ[c] = 0; dL[c] = 0; u[c] = Y2[c] > 1e-12 ? N[c] / Y2[c] : 0; }
-      if (s === 0 || !lump) {
-        // Each cell's dispersal at its own knowledge; an edge's is the geometric mean of its ends' (the
-        // law at the ends' mean knowledge wherever it is exponential in z, below its cap: a root a
-        // edge in place of the law's exponential and powers).
-        for (let q = 0; q < na; q++) { const c = act[q]; Dc[c] = N[c] > 0 ? this.Dz(Z[c]) : D0; }
-        nx = 0;
-        for (let x = 0; x < ne; x++) {
-          const e = ae[x], c = Fa[e], d = Fb[e], kc = kd[c], kk = kd[d], rho = kc > 0 && kk > 0 ? 2 * kc * kk / (kc + kk) : 0;
-          if (!(rho > 0)) continue;
-          let k;
-          if (Fh[e]) { const r = this.seaReach(0.5 * (Z[c] + Z[d])); if (!(r > 0)) continue; k = Math.sqrt(Dc[c] * Dc[d]) * Math.exp(-Fk[e] / r); }
-          else k = Math.sqrt(Dc[c] * Dc[d]) * Fk[e];
-          // Into c (from d) and into d (from c): the border's cut where the receiving place is schooled, and the leaving place's migrants' ages.
-          const ch = kch > 0 ? (1 + kch * ids.sim(c, d)) / (1 + kch) : 1;
-          const bc = pol && nat && nat[c] > 0 ? pol.border(c, d, 1 - (1 - P.B_MIG) * nat[c]) : 1, bd = pol && nat && nat[d] > 0 ? pol.border(c, d, 1 - (1 - P.B_MIG) * nat[d]) : 1;
-          gC[nx] = bc * mA[d]; gD[nx] = bd * mA[c];
-          // Settlers across the sea go where they survive (batch 4b, strangers: src/engine/pathogens.js, `seasoning`),
-          // read every T_SEA years at most between coasts both settled (the pathogens' state moves over decades).
-          if (Fh[e] && pg.live.length && N[c] >= nmin[c] && N[d] >= nmin[d]) {
-            if (s === 0 && !(this.t - seaT[e] < T_SEA)) { sea[2 * e] = pg.seasoning(d, c, this.mortF(d)); sea[2 * e + 1] = pg.seasoning(c, d, this.mortF(c)); seaT[e] = this.t; }
-            gC[nx] *= sea[2 * e]; gD[nx] *= sea[2 * e + 1];
+      if (lump) {
+        for (let x = 0; x < nxLand; x++) {
+          const c = xc[x], d = xd[x], uc = u[c], ud = u[d];
+          if (uc === ud) continue;
+          const flux = xk[x] * (ud - uc) * (ud > uc ? gC[x] : gD[x]);
+          let zc, zl;
+          if (flux > 0) { zc = Z[d]; zl = ZL[d]; fw[x] += flux; outB[d] += flux; }
+          else { zc = Z[c]; zl = ZL[c]; bk[x] -= flux; outB[c] -= flux; }
+          dN[c] += flux; dN[d] -= flux; dZ[c] += flux * zc; dZ[d] -= flux * zc; dL[c] += flux * zl; dL[d] -= flux * zl;
+        }
+        for (let x = nxLand; x < nx; x++) {
+          const c = xc[x], d = xd[x];
+          if (!(N[c] >= nmin[c] && N[d] >= nmin[d])) continue;
+          const uc = u[c], ud = u[d];
+          if (uc === ud) continue;
+          const flux = xk[x] * (ud - uc) * (ud > uc ? gC[x] : gD[x]);
+          let zc, zl;
+          if (flux > 0) { zc = Z[d]; zl = ZL[d]; fw[x] += flux; outB[d] += flux; }
+          else { zc = Z[c]; zl = ZL[c]; bk[x] -= flux; outB[c] -= flux; }
+          dN[c] += flux; dN[d] -= flux; dZ[c] += flux * zc; dZ[d] -= flux * zc; dL[c] += flux * zl; dL[d] -= flux * zl;
+        }
+      } else {
+        for (let x = 0; x < nxLand; x++) {
+          const c = xc[x], d = xd[x], uc = u[c], ud = u[d];
+          if (uc === ud) continue;
+          const flux = xk[x] * (ud - uc) * (ud > uc ? gC[x] : gD[x]);
+          let zc, zl;
+          if (flux > 0) {
+            zc = Z[d]; zl = ZL[d];
+            const t = T[c]; if (flux > eps * t || !(t > 0)) { ids.carry(d, c, flux); pg.flow(d, c, flux); }
+          } else {
+            zc = Z[c]; zl = ZL[c];
+            const t = T[d]; if (-flux > eps * t || !(t > 0)) { ids.carry(c, d, -flux); pg.flow(c, d, -flux); }
           }
-          xe[nx] = e; xc[nx] = c; xd[nx] = d; xk[nx] = kScale * k * rho * ch; fw[nx] = 0; bk[nx] = 0; nx++;
+          dN[c] += flux; dN[d] -= flux; dZ[c] += flux * zc; dZ[d] -= flux * zc; dL[c] += flux * zl; dL[d] -= flux * zl;
         }
-      }
-      for (let x = 0; x < nx; x++) {
-        const c = xc[x], d = xd[x], uc = u[c], ud = u[d];
-        if (uc === ud) continue;
-        const hop = Fh[xe[x]];
-        // Across the sea, only between coasts both settled: a crossing to an empty shore is a voyage (`voyages`).
-        if (hop && !(N[c] >= nmin[c] && N[d] >= nmin[d])) continue;
-        const flux = xk[x] * (ud - uc) * h * (ud > uc ? gC[x] : gD[x]);    // people from d to c
-        let zc, zl;
-        // Migrants carry who they are (src/engine/peoples.js, `carries`), where they're more than a trickle;
-        // across the sea, settlers carry their state too (src/engine/polities.js, `carry`).
-        // And their susceptibility to each pathogen (src/engine/pathogens.js), mixed in at the substep's end.
-        if (flux > 0) {
-          zc = Z[d]; zl = ZL[d];
-          const t = T[c]; if (flux > eps * t || !(t > 0)) { ids.carry(d, c, flux); pg.flow(d, c, flux); }
-          if (hop && pol) { if (lump) fw[x] += flux; else pol.carry(d, c, flux); }
-        } else {
-          zc = Z[c]; zl = ZL[c];
-          const t = T[d]; if (-flux > eps * t || !(t > 0)) { ids.carry(c, d, -flux); pg.flow(c, d, -flux); }
-          if (hop && pol) { if (lump) bk[x] -= flux; else pol.carry(c, d, -flux); }
+        for (let x = nxLand; x < nx; x++) {
+          const c = xc[x], d = xd[x];
+          if (!(N[c] >= nmin[c] && N[d] >= nmin[d])) continue;
+          const uc = u[c], ud = u[d];
+          if (uc === ud) continue;
+          const flux = xk[x] * (ud - uc) * (ud > uc ? gC[x] : gD[x]);
+          let zc, zl;
+          if (flux > 0) {
+            zc = Z[d]; zl = ZL[d];
+            const t = T[c]; if (flux > eps * t || !(t > 0)) { ids.carry(d, c, flux); pg.flow(d, c, flux); }
+            if (pol) pol.carry(d, c, flux);
+          } else {
+            zc = Z[c]; zl = ZL[c];
+            const t = T[d]; if (-flux > eps * t || !(t > 0)) { ids.carry(c, d, -flux); pg.flow(c, d, -flux); }
+            if (pol) pol.carry(c, d, -flux);
+          }
+          dN[c] += flux; dN[d] -= flux; dZ[c] += flux * zc; dZ[d] -= flux * zc; dL[c] += flux * zl; dL[d] -= flux * zl;
         }
-        dN[c] += flux; dN[d] -= flux; dZ[c] += flux * zc; dZ[d] -= flux * zc; dL[c] += flux * zl; dL[d] -= flux * zl;
+        pg.settle(N);
       }
-      pg.settle(N);
+      let needFlush = false;
       for (let q = 0; q < na; q++) {
         const c = act[q];
+        if (lump && outB[c] > 0 && (outB[c] > 0.75 * Nbatch[c] || !(Nbatch[c] > 0))) needFlush = true;
         if (dN[c] === 0) continue;
         let Nn = N[c] + dN[c];
         const zz = N[c] * Z[c] + dZ[c], zy = N[c] * ZL[c] + dL[c];
         if (Nn > 1e-6) { Z[c] = Math.max(0, zz / Nn); ZL[c] = Math.max(0, zy / Nn); } else Nn = 0;
         N[c] = Nn;
       }
+      if (lump && (needFlush || s === nsub - 1)) flushBatch();
     }
-    if (lump && pol) for (let x = 0; x < nx; x++) { if (fw[x] > 0) pol.carry(xd[x], xc[x], fw[x]); if (bk[x] > 0) pol.carry(xc[x], xd[x], bk[x]); }
   }
 
   /**
@@ -2935,7 +3233,7 @@ export class People {
    * who they are and what they know but not their state. Those with nowhere to go are lost. Returns those housed.
    */
   flee(c, n) {
-    const E = this.E, N = this.Ntot, K = this.K2, Z = this.zc, ZL = this.zl;
+    const E = this.E, N = this.Ntot, K = this.K2, Z = this.zc, ZL = this.zl, eps = this.P.ID_EPS;
     if (!(n > 0) || !(N[c] > n)) return 0;
     let w = 0;
     for (let e = E.off[c]; e < E.off[c + 1]; e++) if (!E.hop[e]) w += Math.max(0, K[E.nb[e]] - N[E.nb[e]]);
@@ -2945,8 +3243,10 @@ export class People {
       if (E.hop[e]) continue;
       const b = E.nb[e], x = g * Math.max(0, K[b] - N[b]) / w;
       if (!(x > 0)) continue;
-      Z[b] = (N[b] * Z[b] + x * Z[c]) / (N[b] + x); ZL[b] = (N[b] * ZL[b] + x * ZL[c]) / (N[b] + x);
-      this.ids.carry(c, b, x); this.pathogens.mix(c, b, x, N[b]); N[b] += x;
+      const nb = N[b];
+      Z[b] = (nb * Z[b] + x * Z[c]) / (nb + x); ZL[b] = (nb * ZL[b] + x * ZL[c]) / (nb + x);
+      if (x > eps * nb || !(nb > 0)) { this.ids.carry(c, b, x); this.pathogens.mix(c, b, x, nb); }
+      N[b] = nb + x;
     }
     N[c] -= g; this.fled = (this.fled || 0) + g;
     return g;
@@ -2974,68 +3274,178 @@ export class People {
     const Q = this.captQ, rt = this.routes, pol = this.pol, P = this.P;
     if (!Q || !Q.size) return;
     if (!rt || !rt.mZ || rt.mZ.length !== rt.nm || !pol) { for (const [c, n] of Q) this.Ntot[c] += n; Q.clear(); return; }
-    const nL = this.nL, N = this.Ntot, Z = this.zc, ZL = this.zl, nm = rt.nm, mo = rt.marketOf, K = this.K, K2 = this.K2, cp = this.capt;
-    const dm = sized(this, 'cDm', Float64Array, nm), best = sized(this, 'cBest', Int32Array, nm), bv = sized(this, 'cBv', Float64Array, nm);
-    dm.fill(0); best.fill(-1); bv.fill(0);
-    for (let c = 0; c < nL; c++) {
-      const n = N[c];
-      if (!(n > 0)) continue;
-      const h = pol.held(c);
-      if (!(h > 0)) continue;
-      const v = pol.coer(c) * h * Math.max(0, (K[c] + Math.max(0, this.goods[c])) / n - P.Y_COER) * Math.max(0, K2[c] - n);
-      if (!(v > 0)) continue;
-      const m = mo[c];
-      dm[m] += v;
-      if (v > bv[m]) { bv[m] = v; best[m] = c; }
+    const nL = this.nL, N = this.Ntot, Z = this.zc, ZL = this.zl, nm = rt.nm, mo = rt.marketOf, K = this.K, K2 = this.K2, cp = this.capt, KD = P.KD_CAPT;
+    // Cache destination demand + per-source-market top-KD routing table across yearly calls until rt.trade() refreshes
+    // (every DT_TRADE = 10 yr; always fresh when t === 0 or rt.tTrade == null so unit tests recompute).
+    const canCache = this.t > 0 && rt.tTrade != null;
+    const cacheValid = canCache && this._captRtT === rt.tTrade && this._captNm === nm && this._captK === KD;
+    let best, cTk, cTw, cTp, cNk, cSw, cStamp;
+    if (!cacheValid) {
+      const dm = sized(this, 'cDm', Float64Array, nm), bv = sized(this, 'cBv', Float64Array, nm);
+      best = sized(this, 'cBest', Int32Array, nm);
+      dm.fill(0); best.fill(-1); bv.fill(0);
+      const polId = pol.id, polS = pol.s, polD = pol.d, polList = pol.list, polNat = pol.nat, polNorm1 = 1 - (pol.norm || 0);
+      const hasPolArr = !!(polId && polS && polD), hasCoer = !!pol.coer, kCoer = P.K_COER, yCoer = P.Y_COER, goods = this.goods;
+      for (let c = 0; c < nL; c++) {
+        const n = N[c];
+        if (!(n > 0)) continue;
+        let h = 0, coerC = kCoer;
+        if (hasPolArr) {
+          const dc = polD[c];
+          if (!(dc > 0)) continue;
+          const pc = KPOL * c, invDc = 1 / dc;
+          let chNat = 0;
+          for (let j = 0; j < KPOL; j++) {
+            const k = polId[pc + j];
+            if (k < 0) break;
+            const sh = polS[pc + j];
+            h += sh;
+            if (hasCoer && polNat) { const shD = sh * invDc; chNat += (shD < 1 ? shD : 1) * (polNat[polList[k].cap] || 0); }
+          }
+          if (!(h > 0)) continue;
+          if (h > 1) h = 1;
+          if (hasCoer) coerC = kCoer * (1 - (polNat ? (polNat[c] || 0) : 0)) * (1 - (chNat < 1 ? chNat : 1)) * polNorm1;
+        } else {
+          h = pol.held(c);
+          if (!(h > 0)) continue;
+          coerC = pol.coer(c);
+        }
+        const yx = (K[c] + (goods[c] > 0 ? goods[c] : 0)) / n - yCoer;
+        if (!(yx > 0)) continue;
+        const rm = K2[c] - n;
+        if (!(rm > 0)) continue;
+        const v = coerC * h * yx * rm;
+        if (!(v > 0)) continue;
+        const m = mo[c];
+        dm[m] += v;
+        if (v > bv[m]) { bv[m] = v; best[m] = c; }
+      }
+      const dst = this._captDst || (this._captDst = []);
+      dst.length = 0;
+      for (let m = 0; m < nm; m++) if (dm[m] > 0) dst.push(m);
+      dst.sort((a, b) => dm[b] - dm[a]);
+      const nDst = dst.length;
+      const mReach = sized(this, 'cReach', Float64Array, nm);
+      const mZ = rt.mZ;
+      for (let m = 0; m < nm; m++) mReach[m] = rt.reach(mZ[m]);
+      const pg = this.pathogens, pgLive = pg && pg.live ? pg.live : [], nPg = pgLive.length;
+      let nActPg = 0;
+      const actPgSlot = this.cPgS || (this.cPgS = new Int32Array(Math.max(nPg, 64)));
+      let dstH = this.cDstH;
+      if (nPg > 0 && nDst > 0) {
+        if (!dstH || dstH.length < nPg * nDst) dstH = this.cDstH = new Float64Array(nPg * nDst);
+        const pgInf = pg.inf, pgS = pg.s;
+        for (let pi = 0; pi < nPg; pi++) {
+          const q = pgLive[pi], o = q.slot * nL, qv = q.v, base = nActPg * nDst;
+          let any = false;
+          for (let di = 0; di < nDst; di++) {
+            const b = best[dst[di]], f = pgInf[o + b];
+            if (f > 0) { const sb = pgS[o + b]; dstH[base + di] = qv * f / (sb > 1e-3 ? sb : 1e-3); any = true; }
+            else dstH[base + di] = 0;
+          }
+          if (any) actPgSlot[nActPg++] = q.slot;
+        }
+      }
+      this._captNDst = nDst; this._captNActPg = nActPg;
+      cTk = sized(this, 'cTkAll', Int32Array, nm * KD);
+      cTw = sized(this, 'cTwAll', Float64Array, nm * KD);
+      cTp = sized(this, 'cTpAll', Float64Array, nm * KD);
+      cNk = sized(this, 'cNkAll', Int32Array, nm);
+      cSw = sized(this, 'cSwAll', Float64Array, nm);
+      cStamp = sized(this, 'cStamp', Int32Array, nm);
+      this._captVer = (this._captVer || 0) + 1;
+      if (this._captVer > 1e9) { cStamp.fill(0); this._captVer = 1; }
+      this._captRtT = canCache ? rt.tTrade : null;
+      this._captNm = nm; this._captK = KD;
+    } else {
+      best = this.cBest; cTk = this.cTkAll; cTw = this.cTwAll; cTp = this.cTpAll; cNk = this.cNkAll; cSw = this.cSwAll; cStamp = this.cStamp;
     }
+    const ver = this._captVer, dm = this.cDm, dst = this._captDst, nDst = this._captNDst, nActPg = this._captNActPg;
+    const mReach = this.cReach, actPgSlot = this.cPgS, dstH = this.cDstH;
     // Each source market's captives and its most captive place (whose people's survival stands for theirs).
     const src = new Map();
     for (const [c, n] of Q) { const m = mo[c]; let e = src.get(m); if (!e) src.set(m, e = { n: 0, rep: c, rn: 0, cells: [] }); e.n += n; e.cells.push(c); if (n > e.rn) { e.rn = n; e.rep = c; } }
-    // Sort demanding destination markets descending by demand so the inner loop breaks as soon as dm[m] <= tw[KD - 1].
-    const dst = [];
-    for (let m = 0; m < nm; m++) if (dm[m] > 0) dst.push(m);
-    dst.sort((a, b) => dm[b] - dm[a]);
-    const KD = P.KD_CAPT, nu = rt.mNu, mZ = rt.mZ, mS = rt.mS, pg = this.pathogens;
-    const mReach = sized(this, 'cReach', Float64Array, nm);
-    for (let m = 0; m < nm; m++) mReach[m] = rt.reach(mZ[m]);
+    const nu = rt.mNu, mS = rt.mS, pg = this.pathogens;
     const RS = rt.R ? rt.R.S : null, nuMin = rt.C ? rt.C.NU_MIN : 1e-4;
-    const tk = new Int32Array(KD), tw = new Float64Array(KD), tp = new Float64Array(KD);
-    const nDst = dst.length;
+    const RO = rt.oc ? rt.oc.R : null, RI = rt.st ? rt.st.R : null;
+    const uAct = this.cUAct || (this.cUAct = new Float64Array(Math.max(nActPg, 64)));
+    const kAd1 = 1 + P.K_ADULT, kRe = P.K_RE, tTour = P.T_TOUR;
+    const pgE = pg ? pg.e : null, pgS = pg ? pg.s : null;
     for (const [ms, e] of src) {
-      let nk = 0;
-      tk.fill(-1); tw.fill(0);
-      const mf = this.mortF(e.rep), rMs = mReach[ms], vMs = nu ? nu[ms] : 0, sMs = mS ? mS[ms] : 0, rowMs = ms * nm;
-      for (let di = 0; di < nDst; di++) {
-        const m = dst[di], dmm = dm[m];
-        if (!(dmm > tw[KD - 1])) break;
-        const rM = mReach[m], L = rMs > rM ? rMs : rM;
-        const vM = nu ? nu[m] : 0, v = vMs > vM ? vMs : vM;
-        const sM = mS ? mS[m] : 0, sI = sMs > sM ? sMs : sM;
-        const x = m === ms ? 0 : (RS && v <= nuMin && sI <= 1e-6 ? RS[rowMs + m] : rt.between(ms, m, v, sI, L));
-        if (x > 18 * L) continue;
-        let w = dmm * Math.exp(-x / L);
-        if (!(w > tw[KD - 1])) continue;   // (survival only lowers it)
-        w *= pg.seasoning(e.rep, best[m], mf);
-        if (!(w > tw[KD - 1])) continue;
-        let r = KD - 1;
-        while (r > 0 && tw[r - 1] < w) { tw[r] = tw[r - 1]; tk[r] = tk[r - 1]; tp[r] = tp[r - 1]; r--; }
-        tw[r] = w; tk[r] = m; tp[r] = Math.exp(-P.D_PASS * rt.years(ms, m, v, sI, L));
-        if (nk < KD) nk++;
+      const baseK = ms * KD;
+      if (cStamp[ms] !== ver) {
+        cStamp[ms] = ver;
+        let nk = 0;
+        for (let r = 0; r < KD; r++) { cTk[baseK + r] = -1; cTw[baseK + r] = 0; cTp[baseK + r] = 0; }
+        if (nDst > 0) {
+          const mf = this.mortF(e.rep), rMs = mReach[ms], vMs = nu ? nu[ms] : 0, sMs = mS ? mS[ms] : 0, rowMs = ms * nm;
+          const doSeas = nActPg > 0 && mf > 0;
+          if (doSeas) {
+            const rep = e.rep;
+            for (let pi = 0; pi < nActPg; pi++) {
+              const oa = actPgSlot[pi] * nL + rep, n = 1 - pgE[oa], sn = pgS[oa] - n;
+              uAct[pi] = n * kAd1 + (sn > 0 ? kRe * sn : 0);
+            }
+          }
+          const mfTour = mf * tTour;
+          for (let di = 0; di < nDst; di++) {
+            const m = dst[di], dmm = dm[m], worst = cTw[baseK + KD - 1];
+            if (!(dmm > worst)) break;
+            const rM = mReach[m], L = rMs > rM ? rMs : rM;
+            const vM = nu ? nu[m] : 0, v = vMs > vM ? vMs : vM;
+            const sM = mS ? mS[m] : 0, sI = sMs > sM ? sMs : sM;
+            let x = 0;
+            if (m !== ms) {
+              if (RS) {
+                const idxM = rowMs + m;
+                if (v <= nuMin && sI <= 1e-6) {
+                  x = RS[idxM];
+                } else {
+                  let lb = RS[idxM];
+                  if (v > nuMin && RO && RO[idxM] < lb) lb = RO[idxM];
+                  if (sI > 1e-6 && RI && RI[idxM] < lb) lb = RI[idxM];
+                  if (lb > 18 * L) continue;
+                  if (worst > 0 && dmm * fastExpNeg(lb / L) <= worst) continue;
+                  x = rt.between(ms, m, v, sI, L);
+                }
+              } else {
+                x = rt.between(ms, m, v, sI, L);
+              }
+            }
+            if (x > 18 * L) continue;
+            let w = dmm * fastExpNeg(x / L);
+            if (!(w > worst)) continue;   // (survival only lowers it)
+            if (doSeas) {
+              let hm = 0;
+              for (let pi = 0; pi < nActPg; pi++) hm += uAct[pi] * dstH[pi * nDst + di];
+              w /= 1 + hm * mfTour;
+              if (!(w > worst)) continue;
+            }
+            let r = KD - 1;
+            while (r > 0 && cTw[baseK + r - 1] < w) { cTw[baseK + r] = cTw[baseK + r - 1]; cTk[baseK + r] = cTk[baseK + r - 1]; cTp[baseK + r] = cTp[baseK + r - 1]; r--; }
+            cTw[baseK + r] = w; cTk[baseK + r] = m; cTp[baseK + r] = Math.exp(-P.D_PASS * rt.years(ms, m, v, sI, L));
+            if (nk < KD) nk++;
+          }
+        }
+        let sw = 0;
+        for (let r = 0; r < nk; r++) sw += cTw[baseK + r];
+        cNk[ms] = nk; cSw[ms] = sw;
       }
-      let sw = 0;
-      for (let r = 0; r < nk; r++) sw += tw[r];
+      const nk = cNk[ms], sw = cSw[ms], eps = P.ID_EPS;
       for (const c of e.cells) {
         const n = Q.get(c);
         if (!(sw > 0)) { N[c] += n; continue; }
         for (let r = 0; r < nk; r++) {
-          const d = best[tk[r]], x = n * tw[r] / sw;
+          const d = best[cTk[baseK + r]], x = n * cTw[baseK + r] / sw;
           if (d === c) { N[c] += x; continue; }
-          const y = x * tp[r];
+          const y = x * cTp[baseK + r];
           cp.carried += x; cp.landed += y; cp.sea += x - y;
-          if (rt.oceanic(ms, tk[r])) { cp.over += x; cp.overLanded += y; }
+          if (rt.oceanic(ms, cTk[baseK + r])) { cp.over += x; cp.overLanded += y; }
           if (!(y > 0)) continue;
-          Z[d] = (N[d] * Z[d] + y * Z[c]) / (N[d] + y); ZL[d] = (N[d] * ZL[d] + y * ZL[c]) / (N[d] + y);
-          this.ids.carry(c, d, y); this.pathogens.mix(c, d, y, N[d]); N[d] += y;
+          const nd = N[d];
+          Z[d] = (nd * Z[d] + y * Z[c]) / (nd + y); ZL[d] = (nd * ZL[d] + y * ZL[c]) / (nd + y);
+          if (y > eps * nd || !(nd > 0)) { this.ids.carry(c, d, y); this.pathogens.mix(c, d, y, nd); }
+          N[d] = nd + y;
         }
       }
     }
@@ -3068,19 +3478,68 @@ export class People {
     const nm = rt.nm, nL = this.nL, N = this.Ntot, K2 = this.K2, gd = this.goods, mo = rt.marketOf, lead = rt.mLead;
     if (this.setT !== rt.tTrade) {
       this.setT = rt.tTrade;
-      const act = rt.active, mZ = rt.mZ, nu = rt.mNu, mS = rt.mS, pg = this.pathogens, ids = this.ids, pol = this.pol, nat = pol ? pol.nat : null, pr = [];
-      for (let x = 0; x < act.length; x++) {
+      const act = rt.active, na = act.length, mZ = rt.mZ, nu = rt.mNu, mS = rt.mS, pg = this.pathogens, ids = this.ids, pol = this.pol, nat = pol ? pol.nat : null, pr = [];
+      const RS = rt.R ? rt.R.S : null, RO = rt.oc ? rt.oc.R : null, RI = rt.st ? rt.st.R : null;
+      const mReach = new Float64Array(na), mMf = new Float64Array(na), mLeadC = new Int32Array(na);
+      for (let x = 0; x < na; x++) {
         const i = act[x], a = lead[i];
+        mLeadC[x] = a;
+        mReach[x] = rt.reach(mZ[i]);
+        mMf[x] = a >= 0 ? this.mortF(a) : 0;
+      }
+      // Precompute compact active-pathogen hazards & vulnerabilities for active market leads.
+      const pgLive = pg && pg.live ? pg.live : [], nPg = pgLive.length;
+      let nActPg = 0;
+      const actH = nPg > 0 && na > 0 ? new Float64Array(nPg * na) : null;
+      const actU = nPg > 0 && na > 0 ? new Float64Array(nPg * na) : null;
+      const kAd1 = 1 + P.K_ADULT, kRe = P.K_RE, tTour = P.T_TOUR;
+      if (nPg > 0 && na > 0) {
+        const pgInf = pg.inf, pgS = pg.s, pgE = pg.e;
+        for (let pi = 0; pi < nPg; pi++) {
+          const q = pgLive[pi], o = q.slot * nL, qv = q.v, base = nActPg * na;
+          let any = false;
+          for (let x = 0; x < na; x++) {
+            const c = mLeadC[x];
+            if (c < 0) { actH[base + x] = 0; actU[base + x] = 0; continue; }
+            const f = pgInf[o + c];
+            if (f > 0) { const sc = pgS[o + c]; actH[base + x] = qv * f / (sc > 1e-3 ? sc : 1e-3); any = true; }
+            else actH[base + x] = 0;
+            const n = 1 - pgE[o + c], sn = pgS[o + c] - n;
+            actU[base + x] = n * kAd1 + (sn > 0 ? kRe * sn : 0);
+          }
+          if (any) nActPg++;
+        }
+      }
+      const rSet = P.R_SET, kCh = P.K_CHAIN, invKch = 1 / (1 + kCh), bMig1 = 1 - P.B_MIG, dPass = P.D_PASS;
+      for (let x = 0; x < na; x++) {
+        const i = act[x], a = mLeadC[x];
         if (a < 0) continue;
-        for (let y = x + 1; y < act.length; y++) {
-          const j = act[y], b = lead[j];
+        const rXi = mReach[x], vXi = nu[i], sXi = mS[i], rowI = i * nm, mfA = mMf[x] * tTour;
+        for (let y = x + 1; y < na; y++) {
+          const j = act[y], b = mLeadC[y];
           if (b < 0 || !rt.oceanic(i, j)) continue;
-          const L = rt.reach(Math.max(mZ[i], mZ[j])), v = Math.max(nu[i], nu[j]), sI = Math.max(mS[i], mS[j]), k = Math.max(v, sI) * Math.exp(-rt.between(i, j, v, sI, L) / L);
-          if (!(P.R_SET * k > 1e-7)) continue;   // (relaxing over more than 10⁷ years: none cross)
-          const ch = ids ? (1 + P.K_CHAIN * ids.sim(a, b)) / (1 + P.K_CHAIN) : 1;
-          const bij = nat && nat[b] > 0 ? pol.border(b, a, 1 - (1 - P.B_MIG) * nat[b]) : 1, bji = nat && nat[a] > 0 ? pol.border(a, b, 1 - (1 - P.B_MIG) * nat[a]) : 1;
-          const rij = P.R_SET * k * ch * bij * pg.seasoning(a, b, this.mortF(a)), rji = P.R_SET * k * ch * bji * pg.seasoning(b, a, this.mortF(b));
-          if (rij > 0 || rji > 0) pr.push(i, j, rij, rji, Math.exp(-P.D_PASS * rt.years(i, j, v, sI, L)));
+          const L = rXi > mReach[y] ? rXi : mReach[y], v = vXi > nu[j] ? vXi : nu[j], sI = sXi > mS[j] ? sXi : mS[j], mxVS = v > sI ? v : sI;
+          if (RS) {
+            const idxM = rowI + j;
+            let lb = RS[idxM];
+            if (RO && RO[idxM] < lb) lb = RO[idxM];
+            if (RI && sI > 1e-6 && RI[idxM] < lb) lb = RI[idxM];
+            if (!(rSet * mxVS * fastExpNeg(lb / L) > 1e-7)) continue;
+          }
+          const k = mxVS * Math.exp(-rt.between(i, j, v, sI, L) / L);
+          if (!(rSet * k > 1e-7)) continue;   // (relaxing over more than 10⁷ years: none cross)
+          const ch = ids ? (1 + kCh * ids.sim(a, b)) * invKch : 1;
+          const bij = nat && nat[b] > 0 ? pol.border(b, a, 1 - bMig1 * nat[b]) : 1, bji = nat && nat[a] > 0 ? pol.border(a, b, 1 - bMig1 * nat[a]) : 1;
+          let sAB = 1, sBA = 1;
+          if (nActPg > 0) {
+            const mfB = mMf[y] * tTour;
+            let hAB = 0, hBA = 0;
+            for (let pi = 0; pi < nActPg; pi++) { const base = pi * na; hAB += actU[base + x] * actH[base + y]; hBA += actU[base + y] * actH[base + x]; }
+            if (mfA > 0) sAB = 1 / (1 + hAB * mfA);
+            if (mfB > 0) sBA = 1 / (1 + hBA * mfB);
+          }
+          const rij = rSet * k * ch * bij * sAB, rji = rSet * k * ch * bji * sBA;
+          if (rij > 0 || rji > 0) pr.push(i, j, rij, rji, Math.exp(-dPass * rt.years(i, j, v, sI, L)));
         }
       }
       this.setPairs = Float64Array.from(pr);
@@ -3144,14 +3603,18 @@ export class People {
       let w = 0;
       for (let r = 0; r < KL; r++) w += lw[o + r];
       if (!(w > 0)) continue;
+      const eps = P.ID_EPS;
       for (let r = 0; r < KL; r++) {
         const c = lc[o + r], x = y * lw[o + r] / w;
         if (c < 0 || !(x > 0)) continue;
-        Z[c] = (N[c] * Z[c] + x * mZ[s]) / (N[c] + x); ZL[c] = (N[c] * ZL[c] + x * mZL[s]) / (N[c] + x);
-        if (ids) ids.send(a, c, x);
-        pg.mix(a, c, x, N[c]);
-        if (pol) pol.carry(a, c, x);
-        N[c] += x;
+        const nc = N[c];
+        Z[c] = (nc * Z[c] + x * mZ[s]) / (nc + x); ZL[c] = (nc * ZL[c] + x * mZL[s]) / (nc + x);
+        if (x > eps * nc || !(nc > 0)) {
+          if (ids) ids.send(a, c, x);
+          pg.mix(a, c, x, nc);
+          if (pol) pol.carry(a, c, x);
+        }
+        N[c] = nc + x;
       }
     }
     // Those leaving, from each market's places by their people (as the market stood at the step's start).
@@ -3233,16 +3696,28 @@ export class People {
     Fm.fill(0); Om.fill(0); Am.fill(0);
     for (let c = 0; c < nL; c++) { const m = mo[c]; Fm[m] += fos[c]; Om[m] += this.ore[c] * H.area[c]; Am[m] += H.area[c]; }
     for (let m = 0; m < nm; m++) Om[m] = Am[m] > 0 ? Om[m] / Am[m] : 0;
-    const top = new Float64Array(K), lead = rt.mLead && rt.mLead.length === nm ? rt.mLead : null, pol = this.pol;
+    const top = new Float64Array(K), lead = rt.mLead && rt.mLead.length === nm ? rt.mLead : null, pol = this.pol, invC = 1 / C, cutD = 18 * C;
     const cut = (s, m) => (lead && lead[s] >= 0 && lead[m] >= 0 && pol ? pol.border(lead[s], lead[m]) : 1);   // a border's, as trade's (B_TRADE)
+    const gsBuf = sized(this, 'fGs', Float64Array, nm);
     const access = (G, half, out, src, srcW) => {
       const S = [];
-      for (let m = 0; m < nm; m++) if (G[m] > 0) S.push(m);
+      for (let m = 0; m < nm; m++) if (G[m] > 0) { S.push(m); gsBuf[m] = G[m] / (G[m] + half); }
+      const nS = S.length;
       for (let m = 0; m < nm; m++) {
         top.fill(0); src.fill(-1, m * K, (m + 1) * K);
-        for (const s of S) {
-          const x = G[s] / (G[s] + half) * (s === m ? 1 : Math.exp(-D[s * nm + m] / C) * cut(s, m));
-          if (!(x > top[K - 1])) continue;
+        for (let si = 0; si < nS; si++) {
+          const s = S[si], gs = gsBuf[s], worst = top[K - 1];
+          if (!(gs > worst)) continue;
+          let x;
+          if (s === m) x = gs;
+          else {
+            const d = D[s * nm + m];
+            if (d > cutD) continue;
+            const base = gs * fastExpNeg(d * invC);
+            if (!(base > worst)) continue;
+            x = base * cut(s, m);
+          }
+          if (!(x > worst)) continue;
           let j = K - 1;
           while (j > 0 && top[j - 1] < x) { top[j] = top[j - 1]; src[m * K + j] = src[m * K + j - 1]; j--; }
           top[j] = x; src[m * K + j] = s;
@@ -3710,20 +4185,43 @@ export class People {
   placeSolar(Er) {
     const P = this.P, H = this.H, nL = this.nL, X = this.X, room = this.solRoom, keep = this.solKeep, sol = this.sol, f = this.f;
     const W1 = P.D_SOL * 1e6;
+    if (!(Er > 0) || !room) { sol.fill(0); X.sol.fill(0); return; }
+    let s2 = this._solS2, sW = this._solSW, xS2 = this._solXS2, xSW = this._solXSW;
+    if (!s2 || this._solH !== H) {
+      this._solH = H;
+      s2 = this._solS2 = new Float64Array(nL); sW = this._solSW = new Float64Array(nL);
+      for (let c = 0; c < nL; c++) { const s = H.sun[c]; s2[c] = s * s; sW[c] = H.area[c] * W1 * s; }
+      const nx = X.cells.length;
+      xS2 = this._solXS2 = new Float64Array(nx); xSW = this._solXSW = new Float64Array(nx);
+      for (let k = 0; k < nx; k++) { const s = X.sun[k]; xS2[k] = s * s; xSW[k] = X.area[k] * W1 * s; }
+    }
+    const sf1 = 1 - P.SOL_FARM, nx = xS2.length;
     const fill = (lam, write) => {
       let W = 0;
       for (let c = 0; c < nL; c++) {
-        const v = room[c] > 0 ? Math.min(room[c], lam * H.sun[c] ** 2 * (1 - (1 - P.SOL_FARM) * f[c])) : 0;
+        const rm = room[c];
+        if (!(rm > 0)) { if (write) sol[c] = 0; continue; }
+        const v0 = lam * s2[c] * (1 - sf1 * f[c]), v = v0 < rm ? v0 : rm;
         if (write) sol[c] = v;
-        W += v * H.area[c] * W1 * H.sun[c];
+        W += v * sW[c];
       }
-      for (let k = 0; k < X.cells.length; k++) { const v = Math.min(keep, lam * X.sun[k] ** 2); if (write) X.sol[k] = v; W += v * X.area[k] * W1 * X.sun[k]; }
+      for (let k = 0; k < nx; k++) { const v0 = lam * xS2[k], v = v0 < keep ? v0 : keep; if (write) X.sol[k] = v; W += v * xSW[k]; }
       return W;
     };
-    if (!(Er > 0) || !room) { sol.fill(0); X.sol.fill(0); return; }
-    let lo = 0, hi = 1;
-    while (fill(hi, false) < Er && hi < 1e9) { lo = hi; hi *= 4; }
-    for (let k = 0; k < 30; k++) { const m = 0.5 * (lo + hi); if (fill(m, false) < Er) lo = m; else hi = m; }
+    let lo = 0, hi = this._solLam > 0 ? this._solLam : 1;
+    let wHi = fill(hi, false);
+    if (wHi >= Er) {
+      while (hi > 1e-12 && wHi >= Er) { const n = hi * 0.25; const wn = fill(n, false); if (wn < Er) { lo = n; break; } hi = n; wHi = wn; }
+    } else {
+      while (wHi < Er && hi < 1e9) { lo = hi; hi *= 4; wHi = fill(hi, false); }
+    }
+    const tol = 1e-4 * Er;
+    for (let k = 0; k < 24; k++) {
+      const m = 0.5 * (lo + hi), wm = fill(m, false);
+      if (Math.abs(wm - Er) <= tol) { hi = m; break; }
+      if (wm < Er) lo = m; else hi = m;
+    }
+    this._solLam = hi;
     fill(hi, true);
     for (let c = 0; c < nL; c++) if (f[c] > 1 - sol[c]) f[c] = 1 - sol[c];
   }
@@ -3895,19 +4393,45 @@ export class People {
    */
   heat() {
     const P = this.P, H = this.H, nL = this.nL, f = this.fields, cells = this.cells, N = this.Ntot, dT = this.dTw, open = 1 - this.boiled;
+    const econOn = !!(this.econ && this.econ.on);
+    let dHeat0 = this._hDHeat0, outH = this._hOut;
+    const climSame = dHeat0 && this._heatF === f && this._heatH === H && Math.abs(dT - this._heatDT) <= 0.015;
+    if (!climSame) {
+      if (!dHeat0 || dHeat0.length !== nL) { dHeat0 = this._hDHeat0 = new Float64Array(nL); outH = this._hOut = new Float64Array(nL); }
+      let ha0 = 0, aa0 = 0;
+      const invWLab = 1 / P.W_LAB, invWTW = 1 / P.W_TW;
+      for (let c = 0; c < nL; c++) {
+        const tw = this.tw[c] = wetBulb(H.tHot[c] + dT, H.rh[c]);
+        this.labH[c] = 1 - P.L_HEAT * sig((tw - P.TW_LAB) * invWLab);
+        const s = H.sigT[c] > 0.3 ? H.sigT[c] : 0.3, x = (tw - P.TW_D) / s;
+        dHeat0[c] = P.D_HEAT * s * fastPartialG(x);
+        const out = outH[c] = sig(-(tw - P.TW_MAX) * invWTW);
+        let dd = 0;
+        if (f) { const o12 = 12 * cells[c], T12 = f.T12; for (let m = 0; m < 12; m++) { const v = T12[o12 + m] + dT - 18; if (v > 0) dd += 30.44 * v; } }
+        this.cdd[c] = dd;
+        if (H.alive[c]) { ha0 += H.area[c] * out; aa0 += H.area[c]; }
+      }
+      this._heatDT = dT; this._heatF = f; this._heatH = H; this._heatHa0 = ha0; this._heatAa0 = aa0; this._heatZeroDone = false;
+    }
+    if (!econOn && !this.goods?.some?.(v => v > 0)) {
+      if (this._heatZeroDone && this._heatOpen === open) return;
+      for (let c = 0; c < nL; c++) {
+        this.dHeat[c] = dHeat0[c]; this.cool[c] = 0; this.hEc[c] = open * outH[c];
+      }
+      this.hE = this._heatAa0 > 0 ? open * this._heatHa0 / this._heatAa0 : open;
+      this._heatOpen = open; this._heatZeroDone = true;
+      return;
+    }
+    this._heatZeroDone = false;
     let ha = 0, aa = 0;
+    const goods = this.goods, ind = this.ind, invYCool = 1 / P.Y_COOL, alive = H.alive, area = H.area;
     for (let c = 0; c < nL; c++) {
-      const tw = this.tw[c] = wetBulb(H.tHot[c] + dT, H.rh[c]);
-      const y = N[c] > 0 && this.goods ? Math.max(0, this.goods[c] / N[c]) : 0, rich = 1 - Math.exp(-y / P.Y_COOL);
-      this.labH[c] = 1 - P.L_HEAT / (1 + Math.exp(-(tw - P.TW_LAB) / P.W_LAB));
-      const s = Math.max(H.sigT[c], 0.3), x = (tw - P.TW_D) / s;
-      this.dHeat[c] = P.D_HEAT * s * partialG(x) * (1 - rich);
-      const cool = this.cool[c] = (this.ind ? this.ind[c] : 0) * rich, out = 1 / (1 + Math.exp(Math.min(60, (tw - P.TW_MAX) / P.W_TW)));
-      this.hEc[c] = open * (out + (1 - out) * cool);
-      let dd = 0;
-      if (f) { const i = cells[c]; for (let m = 0; m < 12; m++) dd += 30.44 * Math.max(0, f.T12[12 * i + m] + dT - 18); }
-      this.cdd[c] = dd;
-      if (H.alive[c]) { ha += H.area[c] * this.hEc[c]; aa += H.area[c]; }
+      const nc = N[c], y = nc > 0 && goods && goods[c] > 0 ? goods[c] / nc : 0;
+      const rich = y > 0 ? 1 - fastExpNeg(y * invYCool) : 0;
+      this.dHeat[c] = dHeat0[c] * (1 - rich);
+      const cool = this.cool[c] = (ind ? ind[c] : 0) * rich, out = outH[c];
+      const he = this.hEc[c] = open * (out + (1 - out) * cool);
+      if (alive[c]) { ha += area[c] * he; aa += area[c]; }
     }
     this.hE = aa > 0 ? ha / aa : open;
   }
@@ -3999,8 +4523,13 @@ export class People {
    * border's march, sharing ~⅓ of its holders, let industry through at ~⅓ whatever B_IND.
    */
   apart(c, d, o = sig((this.zl[c] - this.P.Z_ABS) / this.P.W_ABS)) {
+    if (o >= 1 - 1e-6) return 1;
     const P = this.P, q = P.Q_IND;
-    return o + (1 - o) * (P.B_IND < 1 ? P.B_IND + (1 - P.B_IND) * Math.pow(this.pol.border(c, d, 0), q) : 1) * (P.L_IND > 0 ? 1 - P.L_IND * (1 - Math.pow(this.ids.sim(c, d), q)) : 1);
+    let b = 1;
+    if (P.B_IND < 1) { const br = this.pol.border(c, d, 0); b = P.B_IND + (1 - P.B_IND) * (q === 2 ? br * br : Math.pow(br, q)); }
+    let l = 1;
+    if (P.L_IND > 0) { const sm = this.ids.sim(c, d); l = 1 - P.L_IND * (1 - (q === 2 ? sm * sm : Math.pow(sm, q))); }
+    return o + (1 - o) * b * l;
   }
 
   knowledge(dt) {
@@ -4043,8 +4572,8 @@ export class People {
       // science lifts it (the industrial enlightenment: Mokyr's, from memory; the same upper tail that
       // sparks industry); and past industry's knowledge, BETA_R. AI's own progress is its measured pace
       // (THETA_C), so its minds join at full yield.
-      const zL = ZL[c], lift = sig((zL - P.Z_UP) / P.W_UP), dA = P.BETA_A * Math.min(Math.max(0, zL - P.Z_BA), Math.max(0, P.Z_UP - P.Z_BA)) * (1 - lift);
-      const Mh = (body > 0 ? body * (1 - Math.exp(-loc / body)) : 0) * Math.exp(-dA - P.BETA_R * Math.max(0, zL - P.Z_IND));
+      const zL = ZL[c], lift = fastSig((zL - P.Z_UP) / P.W_UP), dA = P.BETA_A * Math.min(Math.max(0, zL - P.Z_BA), Math.max(0, P.Z_UP - P.Z_BA)) * (1 - lift);
+      const Mh = (body > 0 ? body * (1 - fastExpNeg(loc / body)) : 0) * fastExpNeg(dA + P.BETA_R * Math.max(0, zL - P.Z_IND));
       M[c] = ai > 0 && Mh > 0 ? taskLabor(Mh, ai, beta, P.SIGMA).L : Mh;
       // AI's minds share their ideas as a city's do (labs are urban; a9): learning's share of what
       // they add is a city dweller's, whatever the cell's own mix.
@@ -4059,55 +4588,113 @@ export class People {
     const densArr = this.kDens || (this.kDens = new Float64Array(nL));
     const paceArr = this.kPace || (this.kPace = new Float64Array(nL));
     const mPsi = this.kMPsi || (this.kMPsi = new Float64Array(nL));
+    const lX = this.dLX || (this.dLX = new Float64Array(nL)), lY = this.dLY || (this.dLY = new Float64Array(nL)), lOk = this.dLOk || (this.dLOk = new Uint8Array(nL));
+    const iLead = ids.lead, iX = ids.X, TOR = P.TOR, halfTor = 0.5 * TOR, invDsim2 = 1 / (P.D_SIM * P.D_SIM);
     const rhoCopy = P.RHO_COPY, invV0 = 1 / P.V0, area = H.area, rv = this.pol.rv, psi = P.PSI;
+    const fArr = this.f, indArr = this.ind;
+    const tauArr = rt ? (this.kTau || (this.kTau = new Float64Array(nL))) : null;
+    const tauAg = rt ? rt.C.TAU_AG : 0, tauDiff = rt ? rt.C.TAU_IND - tauAg : 0;
     for (let c = 0; c < nL; c++) {
       if (Ntot[c] > 0) {
         const r = Ntot[c] / area[c];
         densArr[c] = r / (r + rhoCopy);
         paceArr[c] = this.speed(oL[c]) * invV0;
-        mPsi[c] = Math.pow(M[c], psi) * rv[c];
-      } else { densArr[c] = 0; paceArr[c] = 0; mPsi[c] = 0; }
+        mPsi[c] = (psi === 1 ? M[c] : Math.pow(M[c], psi)) * rv[c];
+        const a = iLead[c];
+        if (a >= 0) { lOk[c] = 1; lX[c] = iX[2 * a]; lY[c] = iX[2 * a + 1]; } else lOk[c] = 0;
+        if (tauArr) tauArr[c] = fArr[c] > 0 ? tauAg + tauDiff * indArr[c] : 0;
+      } else { densArr[c] = 0; paceArr[c] = 0; mPsi[c] = 0; lOk[c] = 0; if (tauArr) tauArr[c] = 0; }
+    }
+    // Precompute per-market trade partner max knowledge and weight divisor once per step for fast inline rt.gap.
+    let mMaxP = null, mMaxL = null, mInvW = null, rtMo = null, rtPk = null, rtPw = null, rtKP = 0;
+    if (rt) {
+      const nm = rt.nm; rtKP = rt.C.K_PART; rtMo = rt.marketOf; rtPk = rt.part.k; rtPw = rt.part.w;
+      mMaxP = sized(this, 'kMMaxP', Float64Array, nm);
+      mMaxL = sized(this, 'kMMaxL', Float64Array, nm);
+      mInvW = sized(this, 'kMInvW', Float64Array, nm);
+      const rmZ = rt.mZ, rmZL = rt.mZL;
+      for (let k = 0; k < nm; k++) {
+        let mp = -1, ml = -1, w = 0;
+        const baseK = k * rtKP;
+        for (let q = 0; q < rtKP; q++) {
+          const j = rtPk[baseK + q];
+          if (j < 0) break;
+          w += rtPw[baseK + q];
+          if (rmZ[j] > mp) mp = rmZ[j];
+          if (rmZL[j] > ml) ml = rmZL[j];
+        }
+        mMaxP[k] = mp; mMaxL[k] = ml; mInvW[k] = w > 1 ? 1 / w : 1;
+      }
     }
     let rate = 0;
     const sL = this.sLe;
     const offE = E.off, nbE = E.nb, hopE = E.hop, kmE = E.km, slopeE = E.slope;
     const invReach = reach > 0 ? 1 / reach : 0;
-    for (const [Z, zo, mZ, luckC, wW, cT, base] of [[ZP, oP, rt && rt.mZ, this.luckC, P.W_WORK_P, P.C_TRADE, true], [ZL, oL, rt && rt.mZL, this.luckL, P.W_WORK, P.C_TRADE_L, false]]) {
+    const invWBase = 1 / P.W_BASE, invWAbs = 1 / P.W_ABS, zAbs = P.Z_ABS, zId0 = P.Z_ID0, idCopy = P.ID_COPY;
+    const zLuck0 = P.Z_LUCK0, dBase = P.D_BASE, copyP = P.COPY, zSat = P.Z_SAT, lamP = P.LAMBDA, invDt = 1 / dt;
+    for (const [Z, zo, mZ, mMax, luckC, wW, cT, base] of [[ZP, oP, rt && rt.mZ, mMaxP, this.luckC, P.W_WORK_P, P.C_TRADE, true], [ZL, oL, rt && rt.mZL, mMaxL, this.luckL, P.W_WORK, P.C_TRADE_L, false]]) {
+      const invWW = 1 / wW;
       for (let c = 0; c < nL; c++) {
-        if (!(N[c] > 0)) continue;
+        const nc = N[c];
+        if (!(nc > 0)) continue;
         const z0 = zo[c];
         // Forgetting, less where works keep what's known (a person's share of the cell's works).
-        const lam = Wk[c] > 0 ? P.LAMBDA / (1 + Wk[c] / Math.max(Ntot[c], 1e-9) / wW) : P.LAMBDA;
-        const eL = Math.exp(-lam * dt), fL = lam * dt > 1e-9 ? (1 - eL) / lam : dt;
-        // Copying the neighbours who know more, as often as people meet: each side's density against
-        // RHO_COPY (synthesis; the Arctic's foragers had carried a farming Eurasia's ideas to the
-        // Americas as fast as a farming plain does).
+        const lam = Wk[c] > 0 ? lamP / (1 + Wk[c] / (nc > 1e-9 ? nc : 1e-9) * invWW) : lamP;
+        const eL = fastExpNeg(lam * dt), fL = lam * dt > 1e-9 ? (1 - eL) / lam : dt;
         let wsum = 0, up = 0;
-        // c's own share of `apart` (its schooling) and of `copyW` (its texts), once for its neighbours.
-        const oc = base ? sig((oL[c] - P.Z_ABS) / P.W_ABS) : 0, kc = base ? 0 : ids.copyK(c);
+        const oc = base ? fastSig((oL[c] - zAbs) * invWAbs) : 0;
+        const kc = base ? 0 : idCopy * fastSig((oL[c] - zId0) * 4);
+        const okc = lOk[c], lxc = lX[c], lyc = lY[c];
         for (let o = offE[c], oe = offE[c + 1]; o < oe; o++) {
           const d = nbE[o];
           if (!(Ntot[d] > 0)) continue;
           const zd = zo[d];
           if (zd <= z0) { if (!hopE[o]) wsum += slopeE[o]; continue; }
-          const e = hopE[o] ? (invReach > 0 ? Math.exp(-kmE[o] * invReach) : 0) : slopeE[o];
+          const e = hopE[o] ? (invReach > 0 ? fastExpNeg(kmE[o] * invReach) : 0) : slopeE[o];
           if (!(e > 0)) continue;
-          // Learning's texts need a shared language (src/engine/peoples.js); production's tacit copying
-          // doesn't, but industry's techniques, tied to its works, cross borders and peoples slowly
-          // (`apart`), as far as the neighbour's are industry's.
-          const gI = base ? this.ind[d] : 0;
-          up += e * densArr[d] * (zd - z0) * (base ? (gI > 1e-3 ? 1 - gI * (1 - this.apart(c, d, oc)) : 1) : ids.copyW(c, d, kc)); wsum += e;
+          let fac = 1;
+          if (base) {
+            const gI = indArr[d];
+            if (gI > 1e-3) fac = 1 - gI * (1 - this.apart(c, d, oc));
+          } else if (kc > 1e-6) {
+            let sm = 1;
+            if (okc && lOk[d]) {
+              let ddx = lX[d] - lxc, ddy = lY[d] - lyc;
+              if (ddx > halfTor) ddx -= TOR; else if (ddx < -halfTor) ddx += TOR;
+              if (ddy > halfTor) ddy -= TOR; else if (ddy < -halfTor) ddy += TOR;
+              sm = 1 / (1 + (ddx * ddx + ddy * ddy) * invDsim2);
+            }
+            fac = 1 - kc * (1 - sm);
+          }
+          up += e * densArr[d] * (zd - z0) * fac; wsum += e;
         }
-        const pace = paceArr[c], copy = P.COPY * pace * densArr[c];
-        const luck = luckC ? 1 + (luckC[c] - 1) * sig((z0 - P.Z_LUCK0) / 0.25) : 1;   // settled peoples' luck (the foragers' tip is the mean field's)
-        const bound = base ? sig((P.D_BASE - (z0 - oL[c])) / P.W_BASE) : 1;   // production's epistemic base
-        const share = 2 * (base ? 1 - sL[c] : sL[c]);   // the domain's share of the place's ideas (TILT)
+        const pace = paceArr[c], copy = copyP * pace * densArr[c];
+        const luck = luckC ? 1 + (luckC[c] - 1) * fastSig((z0 - zLuck0) * 4) : 1;
+        const bound = base ? fastSig((dBase - (z0 - oL[c])) * invWBase) : 1;
+        const share = 2 * (base ? 1 - sL[c] : sL[c]);
         let z = z0 * eL + gain * mPsi[c] * share * fL * luck * bound;
-        if (wsum > 0 && up > 0) z += (1 - Math.exp(-copy * dt)) * up / wsum;
+        if (wsum > 0 && up > 0) z += (1 - fastExpNeg(copy * dt)) * up / wsum;
         // And from the markets met by trade (src/engine/routes.js), as far as life goes through markets.
-        if (rt) { const tu = rt.tau(c); if (tu > 0) { const g = rt.gap(rt.marketOf[c], z0, mZ); if (g > 0) z += (1 - Math.exp(-cT * tu * P.COPY * pace * dt)) * g; } }
-        Z[c] = z = Math.min(z, P.Z_SAT);
-        rate = Math.max(rate, Math.abs(z - z0) / dt);
+        if (rt) {
+          const tu = tauArr[c];
+          if (tu > 0) {
+            const mk = rtMo[c];
+            if (z0 < mMax[mk]) {
+              let g = 0;
+              const baseK = mk * rtKP;
+              for (let q = 0; q < rtKP; q++) {
+                const j = rtPk[baseK + q];
+                if (j < 0) break;
+                const dz = mZ[j] - z0;
+                if (dz > 0) g += rtPw[baseK + q] * dz;
+              }
+              if (g > 0) z += (1 - fastExpNeg(cT * tu * copyP * pace * dt)) * g * mInvW[mk];
+            }
+          }
+        }
+        Z[c] = z = z < zSat ? z : zSat;
+        const dr = Math.abs(z - z0) * invDt;
+        if (dr > rate) rate = dr;
       }
     }
     return rate;
@@ -4205,17 +4792,18 @@ export class People {
     // climates' annuals: after Blumler via Diamond, from memory), and no crops at hand that suit the
     // place: a package farmed here or next door suited s leaves 1 − s of the hazard (synthesis; the
     // crops of one climate didn't pre-empt another's own: rice and millet beside wheat).
+    const zFarmLo = P.Z_FARM - 15 * P.W_FARM, invWFarm = 1 / P.W_FARM, invSigRef = 1 / P.SIG_REF;
+    const hD = H.D, hAlive = H.alive, hArea = H.area, hB = H.b, hSigY = H.sigY, hTc = H.Tc;
+    const tCold0 = P.T_COLD0, kCold = P.K_COLD, invWCold = 1 / P.W_COLD;
     for (let c = 0; c < nL; c++) {
-      if (!(Ntot[c] > 0) || H.D[c] <= 0 || !H.alive[c]) continue;
-      const Kf = H.area[c] * this.coldOK(c, zc[c]) * H.b[c] * P.CAP_F;
-      let haz = P.H_FARM * H.D[c] * sig((zc[c] - P.Z_FARM) / P.W_FARM) * sig((Ntot[c] / Math.max(Kf, 1e-9) - P.SED) / 0.1) * Math.exp(-H.sigY[c] / P.SIG_REF);
+      if (!(Ntot[c] > 0) || hD[c] <= 0 || !hAlive[c] || zc[c] < zFarmLo) continue;
+      const Kf = hArea[c] * fastSig((hTc[c] - (tCold0 - kCold * zc[c])) * invWCold) * hB[c] * P.CAP_F;
+      let haz = P.H_FARM * hD[c] * fastSig((zc[c] - P.Z_FARM) * invWFarm) * fastSig((Ntot[c] / (Kf > 1e-9 ? Kf : 1e-9) - P.SED) * 10) * fastExpNeg(hSigY[c] * invSigRef);
       if (!(haz * dt > 1e-9)) continue;
       haz *= (1 - bestNear(c)) ** 2;
       if (haz <= 0 || this.rng.uniform() > 1 - Math.exp(-haz * dt)) continue;
       const q = this.packages.length, clim = Float32Array.from(H.clim.subarray(4 * c, 4 * c + 4));
       let zk = 0; for (let k = 1; k < 14; k++) if (H.zv[14 * c + k] > H.zv[14 * c + zk]) zk = k;
-      // Its animals: the large game still standing about it, against the stock meat's share was set at
-      // (wary faunas held where hominins began; where people came after the tip, it was hunted out).
       let mg = this.mega[c];
       for (let o = E.off[c]; o < E.off[c + 1]; o++) if (!E.hop[o]) mg = Math.max(mg, this.mega[E.nb[o]]);
       const anim = Math.min(1, mg / P.MG_REF);
@@ -4231,89 +4819,114 @@ export class People {
     f0.set(f); p0.set(pkg);
     const wild = Math.exp(-dt / P.T_WILD), zIndLo = P.Z_IND - 10, eBase = Math.exp(Math.min(50, P.R_ADOPT * dt));
     const take = s => Math.min(1, s * (1 + P.S_HALF) / (s + P.S_HALF));
+    const srBuf = this.fSr || (this.fSr = new Float64Array(nL));
+    for (let c = 0; c < nL; c++) srBuf[c] = Ntot[c] > 0 ? this.seaReach(zc[c]) : 0;
+    // Aggregate each market's trade-partner package weights by distinct package once per step (typically 1-3 unique vs 12).
+    let mpOff = null, mpPkg = null, mpW = null, rtMo = null, tauAg = 0, tauDiff = 0;
+    if (rt) {
+      const nm = rt.nm, K = rt.C.K_PART, rpk = rt.part.k, rpw = rt.part.w, rmPkg = rt.mPkg, rmFd = rt.mFd, rmA = rt.mA;
+      rtMo = rt.marketOf; tauAg = rt.C.TAU_AG; tauDiff = rt.C.TAU_IND - tauAg;
+      mpOff = sized(this, 'fMpOff', Int32Array, nm + 1);
+      mpPkg = sized(this, 'fMpPkg', Int32Array, nm * K);
+      mpW = sized(this, 'fMpW', Float64Array, nm * K);
+      let cur = 0;
+      for (let k = 0; k < nm; k++) {
+        mpOff[k] = cur;
+        const baseK = k * K, start = cur;
+        for (let q = 0; q < K; q++) {
+          const j = rpk[baseK + q];
+          if (j < 0) break;
+          const qj = rmPkg[j];
+          if (qj < 0) continue;
+          const wj = P.C_TRADE_PKG * rpw[baseK + q] * rmFd[j] / (rmA[j] > 1e-9 ? rmA[j] : 1e-9);
+          let found = -1;
+          for (let i = start; i < cur; i++) if (mpPkg[i] === qj) { found = i; break; }
+          if (found >= 0) mpW[found] += wj;
+          else { mpPkg[cur] = qj; mpW[cur] = wj; cur++; }
+        }
+      }
+      mpOff[nm] = cur;
+    }
+    const offE = E.off, nbE = E.nb, hopE = E.hop, kmE = E.km, slopeE = E.slope;
+    const indArr = this.ind, lift = this.lift || 0, rewild1 = 1 - this.rewild, hHot = H.hot, hSod = H.sod, solArr = this.sol;
     for (let c = 0; c < nL; c++) {
-      // Farmers clear land next to their own, an empty cell's too (the Nile's valley had no foragers to
-      // take crops up); fields no one works and no one next door brings go back to the wild.
       let zk = zc[c];
       if (!(Ntot[c] > 0)) {
         zk = 0;
-        for (let o = E.off[c]; o < E.off[c + 1]; o++) { const d = E.nb[o]; if (!E.hop[o] && f0[d] > 0 && Ntot[d] > 0) zk = Math.max(zk, zc[d]); }
+        for (let o = offE[c], oe = offE[c + 1]; o < oe; o++) { const d = nbE[o]; if (!hopE[o] && f0[d] > 0 && Ntot[d] > 0 && zc[d] > zk) zk = zc[d]; }
         if (!(zk > 0)) { if (f[c] > 0) f[c] *= wild; continue; }
       }
-      const know = sig((zk - (P.Z_FARM - 0.5)) / 0.25);
-      // A better-suited crop farmed next door is taken up (the cell keeps its fields), at a rate by
-      // the contact, the neighbour's fields and the gain (C_PKG).
-      let s0 = p0[c] >= 0 ? this.suitHere(c) : 0, bestQ = -1, bestIn = 0, rate = 0;
-      if (know > 1e-3) for (let o = E.off[c]; o < E.off[c + 1]; o++) {
-        const d = E.nb[o];
-        if (p0[d] < 0 || !(f0[d] > 0) || p0[d] === p0[c]) continue;
-        const s = this.suit(p0[d], c);
-        if (!(s > s0)) continue;
-        const w = (E.hop[o] ? 0.3 * Math.exp(-E.km[o] / Math.max(this.seaReach(zc[d]), 1e-9)) : E.slope[o]) * f0[d] * (s - s0);
-        rate += w; if (w > bestIn) { bestIn = w; bestQ = p0[d]; }
-      }
-      // And a better crop farmed by a market met by trade (src/engine/routes.js: the routes carried
-      // crops between farmers who never met: the Columbian exchange), as far as life goes through markets.
-      if (know > 1e-3 && rt) {
-        const tu = rt.tau(c), k = rt.marketOf[c], K = rt.C.K_PART;
-        if (tu > 0) for (let q = 0; q < K; q++) {
-          const j = rt.part.k[k * K + q], qj = j >= 0 ? rt.mPkg[j] : -1;
-          if (qj < 0 || qj === p0[c]) continue;
-          const s = this.suit(qj, c);
+      const know = fastSig((zk - (P.Z_FARM - 0.5)) * 4);
+      const pc0 = p0[c];
+      let s0 = pc0 >= 0 ? this.suitHere(c) : 0, bestQ = -1, bestIn = 0, rate = 0;
+      if (know > 1e-3) {
+        for (let o = offE[c], oe = offE[c + 1]; o < oe; o++) {
+          const d = nbE[o], pd = p0[d];
+          if (pd < 0 || !(f0[d] > 0) || pd === pc0) continue;
+          const s = this.suit(pd, c);
           if (!(s > s0)) continue;
-          const w = P.C_TRADE_PKG * tu * rt.part.w[k * K + q] * rt.mFd[j] / Math.max(rt.mA[j], 1e-9) * (s - s0);
-          rate += w; if (w > bestIn) { bestIn = w; bestQ = qj; }
+          const w = (hopE[o] ? (srBuf[d] > 0 ? 0.3 * fastExpNeg(kmE[o] / srBuf[d]) : 0) : slopeE[o]) * f0[d] * (s - s0);
+          rate += w; if (w > bestIn) { bestIn = w; bestQ = pd; }
+        }
+        if (rt && f0[c] > 0) {
+          const tu = tauAg + tauDiff * indArr[c], k = rtMo[c];
+          for (let i = mpOff[k], ie = mpOff[k + 1]; i < ie; i++) {
+            const qj = mpPkg[i];
+            if (qj === pc0) continue;
+            const s = this.suit(qj, c);
+            if (!(s > s0)) continue;
+            const w = tu * mpW[i] * (s - s0);
+            rate += w; if (w > bestIn) { bestIn = w; bestQ = qj; }
+          }
         }
       }
-      // Past industry, crops travel with its pace (the colonists' wheat and cattle reached the
-      // pampas and the prairies within decades; synthesis): the uptake and the clearing × `pace`.
-      const pace = zk > zIndLo ? 1 + (softMin(this.speed(zk) / P.V0, P.IND_PACE, 4) - 1) * sig((zk - P.Z_IND) / 0.5) : 1;
-      if (bestQ >= 0 && this.rng.uniform() < 1 - Math.exp(-P.C_PKG * know * rate * pace * dt)) { pkg[c] = bestQ; this.pkgT[c] = this.t; s0 = this.suit(bestQ, c); this.tame(c, this.packages[bestQ].anim || 0); }
+      const pace = zk > zIndLo ? 1 + (softMin(this.speed(zk) / P.V0, P.IND_PACE, 4) - 1) * fastSig((zk - P.Z_IND) * 2) : 1;
+      if (bestQ >= 0 && this.rng.uniform() < 1 - fastExpNeg(P.C_PKG * know * rate * pace * dt)) { pkg[c] = bestQ; this.pkgT[c] = this.t; s0 = this.suit(bestQ, c); this.tame(c, this.packages[bestQ].anim || 0); }
       if (pkg[c] < 0) continue;
-      // Logistic toward the arable land the crop is worth farming on, exactly (the live planet's
-      // climate moves it, so the share can sit above it and fall back), none past the heat limit,
-      // none under the solar farms, and no more than the cell's arable share: no fields on
-      // permafrost, however far breeding has carried the crops (a9).
-      // The cold grasslands' sod turned only under industry's steel ploughs (the prairies, the
-      // pampas and the steppe were grazed, not farmed, until the nineteenth century; from memory).
-      const sod = 1 - P.SOD * H.sod[c] * (1 - this.ind[c] * (this.lift || 0));
-      const tgt = Math.min(this.arableOf(c) * sod * take(s0) * (1 - this.rewild) * (1 - H.hot[c]), 1 - this.sol[c]);
-      // New fields: from the farmers here, and as their neighbours' crops are carried in.
+      const sod = 1 - P.SOD * hSod[c] * (1 - indArr[c] * lift);
+      const tgt = Math.min(this.arableOf(c) * sod * take(s0) * rewild1 * (1 - hHot[c]), 1 - solArr[c]);
       let seedIn = 0;
-      if (f0[c] < tgt && know > 1e-3) for (let o = E.off[c]; o < E.off[c + 1]; o++) {
-        const d = E.nb[o];
-        if (pkg[d] !== pkg[c] || !(f0[d] > f0[c])) continue;
-        seedIn += (E.hop[o] ? 0.3 * Math.exp(-E.km[o] / Math.max(this.seaReach(zc[d]), 1e-9)) : E.slope[o]) * (f0[d] - f0[c]);
+      if (f0[c] < tgt && know > 1e-3) {
+        const pc = pkg[c], fc0 = f0[c];
+        for (let o = offE[c], oe = offE[c + 1]; o < oe; o++) {
+          const d = nbE[o];
+          if (pkg[d] !== pc || !(f0[d] > fc0)) continue;
+          seedIn += (hopE[o] ? (srBuf[d] > 0 ? 0.3 * fastExpNeg(kmE[o] / srBuf[d]) : 0) : slopeE[o]) * (f0[d] - fc0);
+        }
       }
       const fs = Math.max(f0[c], Math.min(tgt, f0[c] + P.C_FARM * know * s0 * seedIn * pace * dt));
       const e = pace === 1 ? eBase : Math.exp(Math.min(50, P.R_ADOPT * Math.min(pace, P.CLEAR_PACE) * dt));
       f[c] = tgt > 1e-9 ? (fs > 0 ? tgt * fs * e / (tgt + fs * (e - 1)) : 0) : fs / e;
     }
-    // Animals pass by contact among people who know farming, and onto empty land next to them, as
-    // crops do: toward the mean of the better-stocked neighbours' at C_ANIM a year, by the edges'
-    // contact × the herds each neighbour keeps (its herd's share × what the trypanosomes leave × its
-    // land's room for them, fields or pasture, against K_KEEP: no herds cross the tundra or the tsetse's
-    // belt as fast as a steppe), × knowledge's pace past industry (the colonists' cattle and horses on the
-    // pampas and the prairies within decades), exact over the step.
     const a0 = this.a0 || (this.a0 = new Float64Array(nL));
     a0.set(this.anim);
+    const animK = this.fAnimK || (this.fAnimK = new Float64Array(nL));
+    const herdM = this.herdM, habA = H.habA, herdH = H.herd, invDHerd = 1 / P.D_HERD, invKKeep = 1 / P.K_KEEP;
     for (let c = 0; c < nL; c++) {
-      if (!H.alive[c]) continue;
+      if (a0[c] > 0 && Ntot[c] > 0) {
+        const r = (f0[c] + herdH[c] * invDHerd) * invKKeep;
+        animK[c] = herdM[c] * habA[c] * (r < 1 ? r : 1);
+      } else animK[c] = 0;
+    }
+    for (let c = 0; c < nL; c++) {
+      if (!hAlive[c]) continue;
+      const ac0 = a0[c];
       let zk = Ntot[c] > 0 ? zc[c] : 0, gap = 0, W = 0;
-      for (let o = E.off[c]; o < E.off[c + 1]; o++) {
-        const d = E.nb[o];
-        if (!(a0[d] > a0[c]) || !(Ntot[d] > 0)) continue;
-        const kd = this.herdM[d] * H.habA[d] * Math.min(1, (f0[d] + H.herd[d] / P.D_HERD) / P.K_KEEP);
-        const e = kd * (E.hop[o] ? 0.3 * Math.exp(-E.km[o] / Math.max(this.seaReach(zc[d]), 1e-9)) : E.slope[o]);
+      for (let o = offE[c], oe = offE[c + 1]; o < oe; o++) {
+        const d = nbE[o];
+        if (!(a0[d] > ac0) || !(Ntot[d] > 0)) continue;
+        const kd = animK[d];
+        if (!(kd > 0)) continue;
+        const e = kd * (hopE[o] ? (srBuf[d] > 0 ? 0.3 * fastExpNeg(kmE[o] / srBuf[d]) : 0) : slopeE[o]);
         if (!(e > 0)) continue;
-        gap += e * (a0[d] - a0[c]); W += e;
-        if (!(Ntot[c] > 0)) zk = Math.max(zk, zc[d]);
+        gap += e * (a0[d] - ac0); W += e;
+        if (!(Ntot[c] > 0) && zc[d] > zk) zk = zc[d];
       }
       if (!(W > 0)) continue;
-      const know = sig((zk - (P.Z_FARM - 0.5)) / 0.25);
+      const know = fastSig((zk - (P.Z_FARM - 0.5)) * 4);
       if (know < 1e-3) continue;
-      const pace = 1 + (softMin(this.speed(zk) / P.V0, P.IND_PACE, 4) - 1) * sig((zk - P.Z_IND) / 0.5);
-      this.tame(c, a0[c] + (1 - Math.exp(-P.C_ANIM * know * pace * W * dt)) * gap / W);
+      const pace = zk > zIndLo ? 1 + (softMin(this.speed(zk) / P.V0, P.IND_PACE, 4) - 1) * fastSig((zk - P.Z_IND) * 2) : 1;
+      this.tame(c, ac0 + (1 - fastExpNeg(P.C_ANIM * know * pace * W * dt)) * gap / W);
     }
   }
   /** Animals reach cell c (a share `a` of a full set of domesticates): its herd starts from A_SEED of what the land keeps. */
@@ -4327,24 +4940,37 @@ export class People {
   // knowledge; the soil stepped by the planet (cached: here; live: the planet's regolith).
   soilStep(dt) {
     const P = this.P, H = this.H, nL = this.nL, zc = this.zc, Ef = this.Ef;
-    // The fields' mean slope is the flattest share f's, s̄ ((1 − f) ln(1 − f) + f)/f, so the cell's
-    // tillage is ∝ (1 − f) ln(1 − f) + f: little while the fields keep to the bottoms, all of it
-    // as they climb the hills. The fields lose it alone, so their deficit past the cell's mean grows
-    // at the fields' rate × (1 − f) and is refilled by the soil's production over T_REFILL; fields
-    // newly broken bring no deficit, and fields let go take theirs with them.
-    const dF = this.dField, fP = this.fPrev || (this.fPrev = new Float32Array(nL)), eR = Math.exp(-dt / P.T_REFILL);
+    const dF = this.dField, fP = this.fPrev || (this.fPrev = new Float32Array(nL)), eR = Math.exp(-dt / P.T_REFILL), eR1 = P.T_REFILL * (1 - eR);
+    const fArr = this.f, slope = H.slope, sfp = H.sfp, area = H.area, irrPot = H.irrPot, padPot = H.padPot, terrPot = H.terrPot;
+    const phiFP = H.phiFP, phiPad = H.phiPad, phi = H.phi, habA = H.habA, anim = this.anim, herdM = this.herdM;
+    const wkT = this.wk.T, wkC = this.wk.C, wkP = this.wk.P, pkg = this.pkg, pkgs = this.packages;
+    const ind = this.ind, zl = this.zl, econOn = this.econ.on, medF = this.medF || 0, lift = this.lift || 0;
+    const zMod = P.Z_MOD, invWMod = 1 / P.W_MOD, manure = P.MANURE, wTerr = P.W_TERR, wCanal = P.W_CANAL, wPaddy = P.W_PADDY;
+    const eTillInvS = P.E_TILL / P.S_REF, invZCons = 1 / P.Z_CONS, zFarm = P.Z_FARM, terrEro = P.TERR_ERO, sdr = P.SDR;
+    const Eo = this.Eout || (this.Eout = new Float64Array(nL));
     for (let c = 0; c < nL; c++) {
-      const f = this.f[c];
-      if (!(f > 0)) { Ef[c] = 0; dF[c] *= eR; fP[c] = 0; continue; }
+      const f = fArr[c];
+      if (!(f > 0)) { Ef[c] = 0; Eo[c] = 0; dF[c] *= eR; fP[c] = 0; continue; }
       const g = f < 1 ? (1 - f) * Math.log(1 - f) + f : 1;
-      Ef[c] = P.E_TILL * H.slope[c] * g / P.S_REF * Math.exp(-Math.max(0, zc[c] - P.Z_FARM) / P.Z_CONS) * this.cropped(c) / f * (1 - P.TERR_ERO * this.built(c, 'T'));   // fallow isn't tilled; terraces hold the soil
+      const ac = area[c], s = sfp[c], f1 = f < s ? f : s, rem1 = f > s ? f - s : 0;
+      const ip = irrPot[c], wcc = wkC[c], wat = wcc > 0 && ip > 0 ? ip * Math.min(1, wcc / (wCanal * ac * ip)) : 0;
+      const f2 = rem1 < wat ? rem1 : wat, rem2 = rem1 > f2 ? rem1 - f2 : 0;
+      const pq = pkg[c], pr = pq >= 0 && padPot[c] > 0 ? padPot[c] * (pkgs[pq].pad || 0) : 0;
+      const pad = pr > 0 && wkP[c] > 0 ? pr * Math.min(1, wkP[c] / (wPaddy * ac * pr)) : 0;
+      const f3 = rem2 < pad ? rem2 : pad, f4 = rem2 > f3 ? rem2 - f3 : 0;
+      const modC = econOn ? medF * fastSig((zl[c] - zMod) * invWMod) : 0;
+      const xFert = lift > 0 ? (ind[c] > modC ? ind[c] : modC) * lift : 0;
+      const mAn = anim[c] > 0 ? manure * anim[c] * herdM[c] * habA[c] : 0;
+      const qFP = phiFP[c] + (1 - phiFP[c]) * mAn, qPd = phiPad[c] + (1 - phiPad[c]) * mAn, qUp = phi[c] + (1 - phi[c]) * mAn;
+      const crop = (f1 + f2) * (qFP + (1 - qFP) * xFert) + f3 * (qPd + (1 - qPd) * xFert) + f4 * (qUp + (1 - qUp) * xFert);
+      const bT = wkT[c] > 0 && terrPot[c] > 0 ? Math.min(1, wkT[c] / (wTerr * ac * terrPot[c])) : 0;
+      const ef = eTillInvS * slope[c] * g * fastExpNeg(Math.max(0, zc[c] - zFarm) * invZCons) * crop / f * (1 - terrEro * bT);
+      Ef[c] = ef; Eo[c] = sdr * ef;
       if (f > fP[c] && fP[c] > 0) dF[c] *= fP[c] / f;
-      const q = 1e-3 * Ef[c] / f * (1 - f);
-      dF[c] = dF[c] * eR + q * P.T_REFILL * (1 - eR);
+      const q = 1e-3 * ef / f * (1 - f);
+      dF[c] = dF[c] * eR + q * eR1;
       fP[c] = f;
     }
-    const Eo = this.Eout || (this.Eout = new Float64Array(nL));
-    for (let c = 0; c < nL; c++) Eo[c] = P.SDR * Ef[c];
     this.env.soil(dt, Eo);
   }
 
@@ -4528,7 +5154,8 @@ export class People {
     const P = this.P, H = this.H, nL = this.nL, S = this.city, site = this.site, A = H.area, zc = this.zc, ind = this.ind, u = this.uShare;
     const { off, idx, cS, cI } = rt.catch, K = P.K_NATION;
     const Wt = this.wbuf || (this.wbuf = new Float64Array(nL));
-    for (let c = 0; c < nL; c++) Wt[c] = H.alive[c] ? site[c] * Math.pow(S[c] / A[c] + P.S0_CITY, P.G_CITY) : 0;
+    const s0Pow = Math.pow(P.S0_CITY, P.G_CITY);
+    for (let c = 0; c < nL; c++) Wt[c] = H.alive[c] ? site[c] * (S[c] > 0 ? Math.pow(S[c] / A[c] + P.S0_CITY, P.G_CITY) : s0Pow) : 0;
     // The K largest by weight, ties in their order (a stable sort's first K), by insertion.
     const tb = this.topBuf && this.topBuf.length === K ? this.topBuf : (this.topBuf = new Int32Array(K));
     let nt = 0;
@@ -4553,27 +5180,41 @@ export class People {
     const nv = this.navBuf || (this.navBuf = new Float64Array(nL));
     for (let c = 0; c < nL; c++) nv[c] = zc ? this.nav(zc[c]) : 0;
     for (let k = 0; k < nTop; k++) { const c = top[k]; topMo[k] = mo[c]; topInd[k] = ind[c]; topNv[k] = nv[c]; }
-    const RS = rt.R ? rt.R.S : null, nm = rt.nm, nuMin = rt.C ? rt.C.NU_MIN : 1e-4, rho = rt.rho, rhoDraw = rt.rhoDraw;
+    const RS = rt.R ? rt.R.S : null, RO = rt.oc ? rt.oc.R : null, RI = rt.st ? rt.st.R : null, nm = rt.nm, nuMin = rt.C ? rt.C.NU_MIN : 1e-4, rho = rt.rho, rhoDraw = rt.rhoDraw;
     const cost2 = this.cost2 || (this.cost2 = new Float64Array(rt.C.M_CATCH + 1));
     for (let d = 0; d < nL; d++) {
       if (!(u[d] > 0)) continue;
       const r = rt.reach(zc ? zc[d] : 0), ll = P.K_LOSS * r, invLL = 1 / ll, cutLL = 16 * ll;
       const denomNat = P.C_NAT0 + P.K_NAT * r, invNat = 1 / denomNat, cutNat = 16 * denomNat;
       const s = ind[d], md = mo[d], nd = nv[d], rowMd = md * nm;
-      // The country's scale: to the largest cities over the markets' routes (the ocean's legs by the
-      // more navigating end, steam's by the more industrial: Routes.between).
+      // The country's scale: to the largest cities over the markets' routes (needed only for the stateless share 1 - h > 0).
+      const h = pol.held(d);
       let Zn = 0;
-      for (let k = 0; k < nTop; k++) {
-        const mc = topMo[k], v = nd > topNv[k] ? nd : topNv[k], sc = s > topInd[k] ? s : topInd[k];
-        const x = md === mc ? 0 : (RS && v <= nuMin && sc <= 1e-6 ? RS[rowMd + mc] : rt.between(md, mc, v, sc, ll));
-        cost[k] = x;
-        if (x < cutNat) { const w = Wn[k] * Math.exp(-x * invNat); wk[k] = w; Zn += w; } else wk[k] = 0;
+      if (h < 1) {
+        for (let k = 0; k < nTop; k++) {
+          const mc = topMo[k], v = nd > topNv[k] ? nd : topNv[k], sc = s > topInd[k] ? s : topInd[k];
+          let x = 0;
+          if (md !== mc) {
+            if (RS) {
+              const idxM = rowMd + mc;
+              if (v <= nuMin && sc <= 1e-6) x = RS[idxM];
+              else {
+                let lb = RS[idxM];
+                if (v > nuMin && RO && RO[idxM] < lb) lb = RO[idxM];
+                if (sc > 1e-6 && RI && RI[idxM] < lb) lb = RI[idxM];
+                x = lb >= cutNat ? lb : rt.between(md, mc, v, sc, ll);
+              }
+            } else x = rt.between(md, mc, v, sc, ll);
+          }
+          cost[k] = x;
+          if (x < cutNat) { const w = Wn[k] * fastExpNeg(x * invNat); wk[k] = w; Zn += w; } else wk[k] = 0;
+        }
       }
       // A state's share of it to its capitals (src/engine/polities.js), what it administers as tax and the
       // rest as its vassals' tribute (Polities.take: one flow), the rest of the vassals' share kept in the
       // region; the stateless share to the largest cities. A herders' state's tribute (Polities.tribT) is
       // its share of what the place's administrators take, to its camp.
-      const h = pol.held(d), nat = Zn > 0 || h > 0 ? P.N_CITY : 0, q = u[d] * Math.max(0, this.Out[d] - this.goods[d]), natG = Zn > 0 ? nat * (1 - h) : 0;
+      const nat = Zn > 0 || h > 0 ? P.N_CITY : 0, q = u[d] * Math.max(0, this.Out[d] - this.goods[d]), natG = Zn > 0 ? nat * (1 - h) : 0;
       const kt = pol.tribK[d], tau = kt >= 0 ? pol.tribT[d] : 0, pay = 1 - tau;
       let kept = 0, taken = natG;
       if (h > 0) for (let j = 0; j < KPOL; j++) {
@@ -4582,7 +5223,7 @@ export class People {
         const c = pol.list[k].cap, mc = mo[c], sc = s > ind[c] ? s : ind[c], v = nd > nv[c] ? nd : nv[c];
         const sh = nat * Math.min(1, pol.s[KPOL * d + j] / pol.d[d]), tk = pol.take(k);
         const x = md === mc ? 0 : (RS && v <= nuMin && sc <= 1e-6 ? RS[rowMd + mc] : rt.between(md, mc, v, sc, ll));
-        const y = x < cutLL ? sh * tk * pay * Math.exp(-x * invLL) : 0;
+        const y = x < cutLL ? sh * tk * pay * fastExpNeg(x * invLL) : 0;
         kept += sh * (1 - tk); taken += sh * tk;
         dP[KPOL * d + j] = y; cP[KPOL * d + j] = c; kP[KPOL * d + j] = k;
         if (mc !== md && q * y > 0 && rho[mc * nm + md] < rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * y); }
@@ -4590,7 +5231,7 @@ export class People {
       if (tau > 0 && taken > 0) {
         const c = pol.list[kt].cap, mc = mo[c], sc = s > ind[c] ? s : ind[c], v = nd > nv[c] ? nd : nv[c];
         const x = md === mc ? 0 : (RS && v <= nuMin && sc <= 1e-6 ? RS[rowMd + mc] : rt.between(md, mc, v, sc, ll));
-        const y = x < cutLL ? tau * taken * Math.exp(-x * invLL) : 0;
+        const y = x < cutLL ? tau * taken * fastExpNeg(x * invLL) : 0;
         tP[d] = y; tC[d] = c; kT[d] = kt;
         if (mc !== md && q * y > 0 && rho[mc * nm + md] < rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * y); }
       }
@@ -4599,7 +5240,7 @@ export class People {
         for (let k = 0; k < nTop; k++) {
           const w = wk[k];
           if (!(w > 0) || cost[k] >= cutLL) continue;
-          const x = fac * w * Math.exp(-cost[k] * invLL);
+          const x = fac * w * fastExpNeg(cost[k] * invLL);
           dn[dK + k] = x;
           const mc = topMo[k];
           if (mc !== md && q * x > 0 && rho[mc * nm + md] < rhoDraw) { const key = mc * 65536 + md; far.set(key, (far.get(key) || 0) + q * x); }
@@ -4608,31 +5249,31 @@ export class People {
       // The region's: over the catchment by the local routes (their works on each edge, Routes.catchments).
       let Z = 0;
       const denomCity = P.C_CITY0 + P.K_CITY * r, invCity = 1 / denomCity, cutCity = 16 * denomCity;
+      const invBoth = invCity + invLL;
       const o0 = off[d], o1 = off[d + 1];
       let oEnd = o1;
       if (s === 0) {
         for (let k = o0; k < o1; k++) {
           const x = cS[k];
           if (x > cutCity) { oEnd = k; break; }
-          const w = Wt[idx[k]] * Math.exp(-x * invCity);
-          cost2[k - o0] = x; dl[k] = w; Z += w;
+          const w = Wt[idx[k]] * fastExpNeg(x * invCity);
+          Z += w;
+          dl[k] = x < cutLL ? Wt[idx[k]] * fastExpNeg(x * invBoth) : 0;
         }
       } else {
         const s1 = 1 - s;
         for (let k = o0; k < o1; k++) {
           const x = s1 * cS[k] + s * cI[k];
-          if (x > cutCity) { cost2[k - o0] = x; dl[k] = 0; continue; }
-          const w = Wt[idx[k]] * Math.exp(-x * invCity);
-          cost2[k - o0] = x; dl[k] = w; Z += w;
+          if (x > cutCity) { dl[k] = 0; continue; }
+          const w = Wt[idx[k]] * fastExpNeg(x * invCity);
+          Z += w;
+          dl[k] = x < cutLL ? Wt[idx[k]] * fastExpNeg(x * invBoth) : 0;
         }
       }
       const rg = 1 - nat + kept;
       if (Z > 0) {
         const rgZ = rg / Z;
-        for (let k = o0; k < oEnd; k++) {
-          const w = dl[k], x = cost2[k - o0];
-          dl[k] = w > 0 && x < cutLL ? rgZ * w * Math.exp(-x * invLL) : 0;
-        }
+        for (let k = o0; k < oEnd; k++) dl[k] *= rgZ;
       } else if (o0 < o1) dl[o0] = rg;
     }
     rt.feedFlows = [...far].map(([key, q]) => [Math.floor(key / 65536), key % 65536, q]).sort((a, b) => b[2] - a[2]).slice(0, rt.C.N_FLOW);

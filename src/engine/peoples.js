@@ -78,6 +78,7 @@
 import { stream } from '../rng.js';
 import { buildGrid } from '../grid/icosphere.js';
 import { parents } from '../grid/transfer.js';
+import { fastExpNeg } from './fastmath.js';
 
 export const WAYS = 5, CITY = 4;
 const KPOL = 3;   // the polities a place keeps (src/engine/polities.js, KP; not imported, which would be circular)
@@ -337,7 +338,7 @@ export class Peoples {
       const nc = N[c];
       if (!(nc > 0)) continue;
       const o = c * WAYS, l = this.idL(zl[c]), ldx = l * invDx, lw = l * invLWorld;
-      const kap = 1 - Math.exp(-(ldx * ldx)), gam = R_MEDIA * (1 - Math.exp(-(lw * lw)));
+      const kap = 1 - fastExpNeg(ldx * ldx), gam = R_MEDIA * (1 - fastExpNeg(lw * lw));
       let ring = 0, deg = 0;
       const e0 = offE[c], e1 = offE[c + 1];
       const fE = this.fE && this.fE.length >= e1 - e0 ? this.fE : (this.fE = new Float64Array(2 * (e1 - e0)));
@@ -345,7 +346,7 @@ export class Peoples {
       for (let e = e0; e < e1; e++) {
         const d = nbE[e], isHop = hopE[e];
         if (!isHop) deg++;
-        const f = fE[e - e0] = isHop ? Math.exp(-kmE[e] * invL) : slopeE[e];
+        const f = fE[e - e0] = isHop ? fastExpNeg(kmE[e] * invL) : slopeE[e];
         if (N[d] > 0) ring += N[d] * f;
       }
       const invDeg = deg > 1 ? 1 / deg : 1;
@@ -415,7 +416,7 @@ export class Peoples {
         const ra = k === CITY ? 0 : R_ATT, rt = R_CONT * r + ra + gam + rs;
         let ox = 0, oy = 0;
         if (rt > 0) {
-          const kk = (1 - Math.exp(-rt * dt)) / rt;
+          const kk = (1 - fastExpNeg(rt * dt)) / rt;
           let ax = 0, ay = 0;
           if (ra > 0) {
             ax = att[2 * k] - xa; ay = att[2 * k + 1] - ya;
@@ -426,11 +427,11 @@ export class Peoples {
           ox = kk * (R_CONT * tx + ax + gam * mx + sx);
           oy = kk * (R_CONT * ty + ay + gam * my + sy);
         }
-        const z1 = 2 * rt * dt, ou1 = z1 > 1e-6 ? (1 - Math.exp(-z1)) / (2 * rt) : dt;
+        const z1 = 2 * rt * dt, ou1 = z1 > 1e-6 ? (1 - fastExpNeg(z1)) / (2 * rt) : dt;
         const sd = fw > 0 ? Math.sqrt(fw * ID_SIG2 * ou1) : 0;
         let sf = 0;
         if (K) {
-          const r2 = ra + gam + rs, z2 = 2 * r2 * dt, ou2 = z2 > 1e-6 ? (1 - Math.exp(-z2)) / (2 * r2) : dt;
+          const r2 = ra + gam + rs, z2 = 2 * r2 * dt, ou2 = z2 > 1e-6 ? (1 - fastExpNeg(z2)) / (2 * r2) : dt;
           sf = Math.sqrt((1 - fw) * ID_SIG2 * ou2);
         }
         Xn[2 * a] = xa + ox + (sd > 0 ? sd * rng.normal() : 0) + (K ? sf * K[2 * c] : 0);
@@ -444,7 +445,7 @@ export class Peoples {
     for (let c = 0; c < nL; c++) {
       if (!(N[c] > 0)) { this.lead[c] = -1; continue; }
       const ra = 1 / P.T_DYN + P.K_CULL * (psi ? psi[c] : 0), rb = ru ? ru.renew(c) : 0, rx = rb > 0 ? ru.list[ru.rk].X : null;
-      const o = c * WAYS, fe = 1 - Math.exp(-dt * (ra + rb)), wa = ra / (ra + rb), wb = 1 - wa;
+      const o = c * WAYS, fe = 1 - fastExpNeg(dt * (ra + rb)), wa = ra / (ra + rb), wb = 1 - wa;
       for (let k = 0; k < WAYS; k++) {
         const a = o + k;
         if (!(W[a] > 1e-12 * N[c])) continue;

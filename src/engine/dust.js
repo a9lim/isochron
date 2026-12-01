@@ -331,7 +331,7 @@ export function coeffCells(x, a, b) {
  * [emission, dry, wet, burden, τ, forcing, ...deposition by bin, ...burden by bin].
  */
 export function finishCells(x, a, b) {
-  const { L, rain, emit, albedo, area, m2, nb, kdry, scav, mee, yr, K_FORCE, ALB_CRIT, o } = x;
+  const { L, nc, par, slim, rain, emit, albedo, area, m2, nb, kdry, scav, mee, yr, K_FORCE, ALB_CRIT, o } = x;
   let em = 0, dry = 0, wet = 0, burden = 0, tauM = 0, forM = 0;
   const bins = new Float64Array(nb), loads = new Float64Array(nb);
   const invNP = 1 / NP, invAlb = 1 / ALB_CRIT;
@@ -339,37 +339,56 @@ export function finishCells(x, a, b) {
     const kd0 = kdry[0], kd1 = kdry[1], sc0 = scav[0], sc1 = scav[1], m0 = mee[0], m1 = mee[1];
     const r0 = rain[0], r1 = rain[1], r2 = rain[2], r3 = rain[3], r4 = rain[4], r5 = rain[5];
     const e0 = emit[0], e1 = emit[1], e2 = emit[2], e3 = emit[3], e4 = emit[4], e5 = emit[5];
-    const ld0 = o.load[0], ld1 = o.load[1], ld2 = o.load[2], ld3 = o.load[3], ld4 = o.load[4], ld5 = o.load[5];
-    const dp0 = o.dep[0], dp1 = o.dep[1], dp2 = o.dep[2], dp3 = o.dep[3], dp4 = o.dep[4], dp5 = o.dep[5];
-    const db0 = o.depBin[0], db1 = o.depBin[1];
-    const loadAnn = o.loadAnn, emitAnn = o.emitAnn, dryAnn = o.dryAnn, wetAnn = o.wetAnn, depAnn = o.depAnn, tau = o.tau, forcing = o.forcing;
+    const ld0 = slim ? null : o.load[0], ld1 = slim ? null : o.load[1], ld2 = slim ? null : o.load[2], ld3 = slim ? null : o.load[3], ld4 = slim ? null : o.load[4], ld5 = slim ? null : o.load[5];
+    const dp0 = slim ? null : o.dep[0], dp1 = slim ? null : o.dep[1], dp2 = slim ? null : o.dep[2], dp3 = slim ? null : o.dep[3], dp4 = slim ? null : o.dep[4], dp5 = slim ? null : o.dep[5];
+    const db0 = slim ? null : o.depBin[0], db1 = slim ? null : o.depBin[1];
+    const dryAnn = slim ? null : o.dryAnn, wetAnn = slim ? null : o.wetAnn;
+    const loadAnn = o.loadAnn, emitAnn = o.emitAnn, depAnn = o.depAnn, tau = o.tau, forcing = o.forcing;
     let b0 = 0, b1 = 0, l0s = 0, l1s = 0;
+    const fused = !!par;
     for (let i = a; i < b; i++) {
-      const ar = area[i] * m2, base = i * 12;
+      const ar = area[i] * m2;
       let la = 0, da = 0, wa = 0, ta = 0, s0 = 0, s1 = 0, v0s = 0, v1s = 0;
-      // p = 0..5
-      let P, v0, v1, dr0, dr1, we0, we1;
-      P = r0[i]; v0 = L[base]; v1 = L[base + 1]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
-      ld0[i] = v0 + v1; dp0[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
-      P = r1[i]; v0 = L[base + 2]; v1 = L[base + 3]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
-      ld1[i] = v0 + v1; dp1[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
-      P = r2[i]; v0 = L[base + 4]; v1 = L[base + 5]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
-      ld2[i] = v0 + v1; dp2[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
-      P = r3[i]; v0 = L[base + 6]; v1 = L[base + 7]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
-      ld3[i] = v0 + v1; dp3[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
-      P = r4[i]; v0 = L[base + 8]; v1 = L[base + 9]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
-      ld4[i] = v0 + v1; dp4[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
-      P = r5[i]; v0 = L[base + 10]; v1 = L[base + 11]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
-      ld5[i] = v0 + v1; dp5[i] = dr0 + dr1 + we0 + we1; la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      let v0, v1, dr0, dr1, we0, we1, P;
+      if (fused && i >= nc) {
+        const p2 = 2 * (i - nc), ba = par[p2] * 12, bb = par[p2 + 1] * 12;
+        P = r0[i]; v0 = 0.5 * (L[ba] + L[bb]); v1 = 0.5 * (L[ba + 1] + L[bb + 1]); dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld0[i] = v0 + v1; dp0[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r1[i]; v0 = 0.5 * (L[ba + 2] + L[bb + 2]); v1 = 0.5 * (L[ba + 3] + L[bb + 3]); dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld1[i] = v0 + v1; dp1[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r2[i]; v0 = 0.5 * (L[ba + 4] + L[bb + 4]); v1 = 0.5 * (L[ba + 5] + L[bb + 5]); dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld2[i] = v0 + v1; dp2[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r3[i]; v0 = 0.5 * (L[ba + 6] + L[bb + 6]); v1 = 0.5 * (L[ba + 7] + L[bb + 7]); dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld3[i] = v0 + v1; dp3[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r4[i]; v0 = 0.5 * (L[ba + 8] + L[bb + 8]); v1 = 0.5 * (L[ba + 9] + L[bb + 9]); dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld4[i] = v0 + v1; dp4[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r5[i]; v0 = 0.5 * (L[ba + 10] + L[bb + 10]); v1 = 0.5 * (L[ba + 11] + L[bb + 11]); dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld5[i] = v0 + v1; dp5[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      } else {
+        const base = i * 12;
+        P = r0[i]; v0 = L[base]; v1 = L[base + 1]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld0[i] = v0 + v1; dp0[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r1[i]; v0 = L[base + 2]; v1 = L[base + 3]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld1[i] = v0 + v1; dp1[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r2[i]; v0 = L[base + 4]; v1 = L[base + 5]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld2[i] = v0 + v1; dp2[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r3[i]; v0 = L[base + 6]; v1 = L[base + 7]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld3[i] = v0 + v1; dp3[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r4[i]; v0 = L[base + 8]; v1 = L[base + 9]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld4[i] = v0 + v1; dp4[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+        P = r5[i]; v0 = L[base + 10]; v1 = L[base + 11]; dr0 = v0 * kd0; dr1 = v1 * kd1; we0 = v0 * sc0 * P; we1 = v1 * sc1 * P;
+        if (!slim) { ld5[i] = v0 + v1; dp5[i] = dr0 + dr1 + we0 + we1; } la += v0 + v1; da += dr0 + dr1; wa += we0 + we1; s0 += dr0 + we0; s1 += dr1 + we1; v0s += v0; v1s += v1; ta += v0 * m0 + v1 * m1;
+      }
       const ea = e0[i] + e1[i] + e2[i] + e3[i] + e4[i] + e5[i];
-      db0[i] = s0 * yr; db1[i] = s1 * yr;
-      const lA = loadAnn[i] = la * invNP, eA = emitAnn[i] = ea * yr, dA = dryAnn[i] = da * yr, wA = wetAnn[i] = wa * yr;
+      const s0y = s0 * yr, s1y = s1 * yr;
+      if (!slim) { db0[i] = s0y; db1[i] = s1y; dryAnn[i] = da * yr; wetAnn[i] = wa * yr; }
+      const lA = loadAnn[i] = la * invNP, eA = emitAnn[i] = ea * yr, dA = da * yr, wA = wa * yr;
       depAnn[i] = dA + wA;
       const tA = tau[i] = ta * invNP;
       const fA = forcing[i] = -K_FORCE * tA * (1 - (albedo ? albedo[i] : 0) * invAlb);
       em += ar * eA; dry += ar * dA; wet += ar * wA; burden += ar * lA;
       tauM += area[i] * tA; forM += area[i] * fA;
-      b0 += ar * db0[i]; b1 += ar * db1[i]; l0s += ar * v0s * invNP; l1s += ar * v1s * invNP;
+      b0 += ar * s0y; b1 += ar * s1y; l0s += ar * v0s * invNP; l1s += ar * v1s * invNP;
     }
     return [em, dry, wet, burden, tauM, forM, b0, b1, l0s, l1s];
   }
@@ -417,7 +436,7 @@ export class Dust {
     this.steps = [];
     for (let l = grid.level, fg = grid; l > level; l--) {
       const cg = l - 1 === level ? sg : buildGrid(l - 1);
-      const par = parents(fg, cg.n);
+      const par = toShared(parents(fg, cg.n));
       this.steps.push({ nf: fg.n, nc: cg.n, par, ...children(cg.n, fg.n, par) });
       fg = cg;
     }
@@ -498,6 +517,47 @@ export class Dust {
     const n = this.n, nb = this.nb, L = this.L, co = this.co, src = this.src, nbr6 = this.nbr6, A = this.areaKm;
     const kdry = this.kdry, share = this.share, scav = this.scav;
     let s = 0, change = Infinity;
+    if (nb === 2) {
+      const invD = this._invD || (this._invD = new Float32Array(n * NP * 2));
+      const n12 = this._n12 || (this._n12 = Int32Array.from(nbr6, v => v * 12));
+      const kd0 = kdry[0], kd1 = kdry[1], sc0 = scav[0], sc1 = scav[1], sh0 = share[0], sh1 = share[1];
+      for (let i = 0; i < n; i++) {
+        const Ai = A[i], a0 = Ai * kd0, a1 = Ai * kd1;
+        for (let p = 0; p < NP; p++) {
+          const ip = i * NP + p, o = 8 * ip, base = co[o + 6], rain = co[o + 7], at = 2 * ip;
+          invD[at] = 1 / (base + a0 + rain * sc0);
+          invD[at + 1] = 1 / (base + a1 + rain * sc1);
+        }
+      }
+      for (; s < sweeps; s++) {
+        const ord = this.orders[s & 3];
+        let dmax = 0, lmax = 1e-30;
+        for (let k = 0; k < n; k++) {
+          const i = ord[k], q = 6 * i;
+          const j0 = n12[q], j1 = n12[q + 1], j2 = n12[q + 2], j3 = n12[q + 3], j4 = n12[q + 4], j5 = n12[q + 5];
+          const i12 = i * 12;
+          for (let p = 0; p < NP; p++) {
+            const ip = i * NP + p, o = 8 * ip, sv = src[ip], p2 = 2 * p, at = i12 + p2;
+            const c0 = co[o], c1 = co[o + 1], c2 = co[o + 2], c3 = co[o + 3], c4 = co[o + 4], c5 = co[o + 5];
+            const k0 = j0 + p2, k1 = j1 + p2, k2 = j2 + p2, k3 = j3 + p2, k4 = j4 + p2, k5 = j5 + p2;
+            const r0 = sh0 * sv + c0 * L[k0] + c1 * L[k1] + c2 * L[k2] + c3 * L[k3] + c4 * L[k4] + c5 * L[k5];
+            const r1 = sh1 * sv + c0 * L[k0 + 1] + c1 * L[k1 + 1] + c2 * L[k2 + 1] + c3 * L[k3 + 1] + c4 * L[k4 + 1] + c5 * L[k5 + 1];
+            const x0 = r0 * invD[at], x1 = r1 * invD[at + 1];
+            const d0 = x0 > L[at] ? x0 - L[at] : L[at] - x0;
+            const d1 = x1 > L[at + 1] ? x1 - L[at + 1] : L[at + 1] - x1;
+            if (d0 > dmax) dmax = d0;
+            if (d1 > dmax) dmax = d1;
+            if (x0 > lmax) lmax = x0;
+            if (x1 > lmax) lmax = x1;
+            L[at] = x0; L[at + 1] = x1;
+          }
+        }
+        change = dmax / lmax;
+        if (change < tol) { s++; break; }
+      }
+      this.warm = true;
+      return { sweeps: s, change };
+    }
     for (; s < sweeps; s++) {
       const ord = this.orders[s & 3];
       let dmax = 0, lmax = 1e-30;
@@ -555,22 +615,24 @@ export class Dust {
     return this.out;
   }
 
-  /** `finishCells`' arguments: the loads brought up to the engine's cells, and the outputs (made the first time). */
-  finishArgs(albedo = null) {
+  /** `finishCells`' arguments: the loads brought up to the engine's cells (or fused 1-step prolongation), and the outputs (made the first time). */
+  finishArgs(albedo = null, slim = false) {
     const n = this.nf, nb = this.nb, Pp = this.P, sh = () => shared(Float32Array, n);
     const o = this.out || (this.out = {
       load: Array.from({ length: NP }, sh), dep: Array.from({ length: NP }, sh),
       loadAnn: sh(), emitAnn: sh(), depAnn: sh(), dryAnn: sh(), wetAnn: sh(),
       depBin: Pp.BINS.map(sh), tau: sh(), forcing: sh(),
     });
-    return { L: up(this.steps, this.L, NP * nb, this.Lf), rain: this.rain, emit: this.emit, albedo, area: this.grid.area, m2: R_M * R_M, nb, kdry: this.kdry, scav: this.scav,
+    const fused = nb === 2 && this.steps.length === 1;
+    const L = fused ? this.L : up(this.steps, this.L, NP * nb, this.Lf);
+    return { L, nc: fused ? this.steps[0].nc : 0, par: fused ? this.steps[0].par : null, slim, rain: this.rain, emit: this.emit, albedo, area: this.grid.area, m2: R_M * R_M, nb, kdry: this.kdry, scav: this.scav,
       mee: Pp.BINS.map(b => 1000 * b.mee), yr: YEAR_DAYS / NP, K_FORCE: Pp.K_FORCE, ALB_CRIT: Pp.ALB_CRIT, o };
   }
 
   /** `finish` on the engine's pool by chunk (a generator: the climate's cycle yields between its parts). */
-  *finishSteps(albedo = null) {
+  *finishSteps(albedo = null, slim = false) {
     const n = this.nf, nb = this.nb;
-    const x = this.finishArgs(albedo), o = this.out;
+    const x = this.finishArgs(albedo, slim), o = this.out;
     yield;
     // The chunks' sums, added in their order (the stats, which nothing in the model reads, move in their last bits with the chunks).
     let emit = 0, dry = 0, wet = 0, burden = 0, tauM = 0, forM = 0;

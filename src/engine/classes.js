@@ -61,6 +61,7 @@
 //               revolt there.
 import { WAYS, CITY } from './peoples.js';
 import { KP } from './polities.js';
+import { fastExpNeg } from './fastmath.js';
 
 /**
  * Coordination's output (batch 3f; a9): Y = A E^μ L^{1−μ} with E the elite's share ε of a way's people and
@@ -154,15 +155,29 @@ export class Classes {
     }
     // Each place: its ways' claims and positions, its income a person, its stress.
     const psi = this.psi, mmp = this.mmp, emp = this.emp;
+    const polId = pol.id, polS = pol.s, polD = pol.d, polEx = pol.ex, polNat = pol.nat, polNorm1 = 1 - (pol.norm || 0), hasCoer = !!pol.coer;
+    const invM0 = 1 / P.M0, invE0 = 1 / P.E0;
     for (let c = 0; c < nL; c++) {
       const n = N[c], t = T[c], o = WAYS * c;
       if (!(n > 0) || !(t > 0)) { psi[c] = 0; mmp[c] = 0; emp[c] = 0; this.take[c] = 0; this.eP[c] = 0; for (let w = 0; w < WAYS; w++) { e[o + w] = 0; pos[o + w] = 0; claim[o + w] = 0; } continue; }
-      const y = (Kr[c] + goods[c]) / n, h = pol.held(c), g3 = gF ? gF[c] : 1;
-      const tk = 1 / (1 + (pol.ex ? pol.ex[c] : 0) / (P.X_EXIT * (1 + (pol.coer ? pol.coer(c) : P.K_COER) * h)));
-      // Where its states administer it (their fiscal capacity κ by their shares), K_RENT of the land's rent is tax.
-      let dr = 0;
-      if (pol.d[c] > 0) for (let j = 0; j < KP; j++) { const k = pol.id[KP * c + j]; if (k < 0) break; dr += Math.min(1, pol.s[KP * c + j] / pol.d[c]) * (list[k].kap ?? 1); }
-      const rent = 1 - P.K_RENT * Math.min(1, dr);
+      const y = (Kr[c] + goods[c]) / n, g3 = gF ? gF[c] : 1;
+      const dc = polD[c], invDc = dc > 0 ? 1 / dc : 0, pc = KP * c;
+      let h = 0, dr = 0, chNat = 0;
+      if (dc > 0) {
+        for (let j = 0; j < KP; j++) {
+          const k = polId[pc + j];
+          if (k < 0) break;
+          const sh = polS[pc + j], shD = sh * invDc < 1 ? sh * invDc : 1;
+          h += sh;
+          const q = list[k];
+          dr += shD * (q.kap ?? 1);
+          if (hasCoer && polNat) chNat += shD * (polNat[q.cap] || 0);
+        }
+        if (h > 1) h = 1;
+      }
+      const coerC = hasCoer ? P.K_COER * (1 - (polNat ? (polNat[c] || 0) : 0)) * (1 - (chNat < 1 ? chNat : 1)) * polNorm1 : P.K_COER;
+      const tk = 1 / (1 + (polEx ? polEx[c] : 0) / (P.X_EXIT * (1 + coerC * h)));
+      const rent = 1 - P.K_RENT * (dr < 1 ? dr : 1);
       let E = 0, Pw = 0;
       const food = wol[o] + wol[o + 1] + wol[o + 2] + wol[o + 3] * g3;
       this.take[c] = food > 0 ? TH[3] * tk * wol[o + 3] * g3 / food : 0;
@@ -176,11 +191,11 @@ export class Classes {
       // Its share of its states' office, by the revenue it sends each.
       let Eo = 0, Po = 0, sfd = 0;
       for (let j = 0; j < KP; j++) {
-        const k = pol.id[KP * c + j];
+        const k = polId[pc + j];
         if (k < 0) break;
-        const q = list[k], f = q.rev > 0 ? take[KP * c + j] / q.rev : 0;
+        const q = list[k], f = q.rev > 0 ? take[pc + j] / q.rev : 0;
         Eo += f * (q.O || 0); Po += f * (q.pos || 0);
-        const sh = pol.d[c] > 0 ? pol.s[KP * c + j] / pol.d[c] : 0;
+        const sh = dc > 0 ? polS[pc + j] * invDc : 0;
         // (Positions held at least a millionth of the office: a state whose revenue had all but gone, its
         // positions a denormal, overflowed the ratio, and the infinite stress made its places' cohesion NaN.)
         if (q.pos > 0 && q.O > q.pos) sfd += sh * Math.log(q.O / Math.max(q.pos, 1e-6 * q.O));
@@ -189,31 +204,36 @@ export class Classes {
       const fam = this.fAcc[c] / tA;
       mmp[c] = Math.max(0, Math.log(P.Y_COMF / Math.max(y, 1e-6))) + P.K_FAM * fam;
       emp[c] = Pw + Po > 0 ? Math.max(0, Math.log((E + Eo) / (Pw + Po))) : 0;
-      psi[c] = (1 - Math.exp(-mmp[c] / P.M0)) * (1 - Math.exp(-emp[c] / P.E0)) * (1 + P.K_SFD * sfd);
+      psi[c] = (1 - fastExpNeg(mmp[c] * invM0)) * (1 - fastExpNeg(emp[c] * invE0)) * (1 + P.K_SFD * sfd);
       // The states' means over the people they hold: income, the elites' growth, stress.
       const dEx = this.dAcc[c] / tA;
       for (let j = 0; j < KP; j++) {
-        const k = pol.id[KP * c + j];
+        const k = polId[pc + j];
         if (k < 0) break;
-        const q = list[k], m = pol.s[KP * c + j] * n;
+        const q = list[k], m = polS[pc + j] * n;
         q.yN += m; q.yY += m * y; q.dN += m; q.dD += m * dEx; q.pN += m; q.pS += m * psi[c];
       }
     }
     // The elites' numbers, each way's share stepped exactly over the step (in steps of at most H_CLS years).
     const nsub = Math.max(1, Math.ceil(dt / P.H_CLS)), hh = dt / nsub, mU = 1 / P.T_UP, mD = 1 / P.T_DOWN;
+    const cZero1 = coord(0, P.MU[1], P.S0_MU), cZero2 = coord(0, P.MU[2], P.S0_MU);
+    const fC = this.fC, s0mu = P.S0_MU;
     for (let c = 0; c < nL; c++) {
       const n = N[c], t = T[c], o = WAYS * c;
       if (!(n > 0) || !(t > 0)) continue;
-      const g = this.dAcc[c] / tA - P.K_CULL * psi[c];
+      const g = this.dAcc[c] / tA - P.K_CULL * psi[c], invT = n / t;
       for (let w = 1; w < WAYS; w++) {
-        const nw = n * W[o + w] / t;
+        const nw = W[o + w] * invT;
         if (!(nw > 1e-9)) { e[o + w] = 0; continue; }
         const p = Math.min(0.5, pos[o + w] / nw);
         let x = e[o + w];
         for (let s = 0; s < nsub; s++) x = eliteStep(x, p, g, mU, mD, hh);
         e[o + w] = x;
       }
-      for (let w = 1; w < WAYS; w++) this.fC[o + w] = coord(e[o + w], this.mu(c, w), P.S0_MU);
+      fC[o + 1] = e[o + 1] <= s0mu * P.MU[1] ? cZero1 : coord(e[o + 1], P.MU[1], s0mu);
+      fC[o + 2] = e[o + 2] <= s0mu * P.MU[2] ? cZero2 : coord(e[o + 2], P.MU[2], s0mu);
+      fC[o + 3] = coord(e[o + 3], this.mu(c, 3), s0mu);
+      fC[o + 4] = coord(e[o + 4], this.mu(c, 4), s0mu);
     }
     // Office: each state's, in people, by the same law at its places' means; filled at its positions when founded.
     for (const k of pol.live) {
@@ -228,12 +248,13 @@ export class Classes {
     }
     // Internal war: deaths and works lost where the stress is, though no border moves.
     const works = pp.works, wk = [...Object.values(pp.wk), ...Object.values(pp.wi)];
+    const wIwDt = P.W_IW * dt, wIwwDt = P.W_IWW * dt;
     for (let c = 0; c < nL; c++) {
       if (!(psi[c] > 0) || !(N[c] > 0)) continue;
-      N[c] *= Math.exp(-P.W_IW * psi[c] * dt);
-      const kw = Math.exp(-P.W_IWW * psi[c] * dt);
+      N[c] *= fastExpNeg(wIwDt * psi[c]);
+      const kw = fastExpNeg(wIwwDt * psi[c]);
       works[c] *= kw;
-      for (const a of wk) a[c] *= kw;
+      for (let k = 0; k < wk.length; k++) wk[k][c] *= kw;
     }
     this.dAcc.fill(0); this.fAcc.fill(0); this.tAcc = 0;
   }

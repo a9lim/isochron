@@ -62,6 +62,8 @@ export const CLOUDS = {
 const NP = 6;
 const SIGMA = 5.670374e-8;
 const ramp = (x, a, b) => { const t = (x - a) / (b - a); return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); };
+const EXP_INV = 128, EXP_MAX = 16, EXP_N = EXP_MAX * EXP_INV + 1;
+const EXP_NEG = Float64Array.from({ length: EXP_N }, (_, k) => Math.exp(-k / EXP_INV));
 
 // A surface parcel's ascent (standard): air at 1000 hPa and RH_PARCEL rises dry until it saturates,
 // then pseudo-adiabatically; its temperature at 700 hPa by the surface's (°C, a table every 0.5 K),
@@ -182,7 +184,13 @@ export function cloudCells(x, a, b) {
     const Ts = sea ? (Tsea > -1.8 ? Tsea : -1.8) : Ti - LAPSE * z[i];
     const r0 = W[i] / wsat(Ts), r = r0 < 1.2 ? r0 : 1.2;
     const Pi = P[i];
-    const h = Pi <= 0 ? 0 : Pi >= hiCut ? hiMax : hiMax * (1 - Math.exp(-Pi * invHiP));
+    let h;
+    if (Pi <= 0) h = 0;
+    else if (Pi >= hiCut) h = hiMax;
+    else {
+      const eu = Pi * invHiP * EXP_INV, ek = eu | 0;
+      h = hiMax * (1 - (EXP_NEG[ek] + (EXP_NEG[ek + 1] - EXP_NEG[ek]) * (eu - ek)));
+    }
     let l = loMax * ramp(r, loR1, loR2);
     const la = lat[i], al = la < 0 ? -la : la;
     if (sea && al < s2) {

@@ -27,7 +27,7 @@
 //               thickness taken here is the same either way.
 //
 // Lengths in km, time in years, areas in km².
-import { RHO_MANTLE, RHO_OCEANIC, RHO_CONTINENTAL } from './crust.js';
+import { RHO_MANTLE, RHO_OCEANIC, RHO_CONTINENTAL, subsidence, solveSeaLevel } from './crust.js';
 import { channel } from './plates.js';
 import { shared, toShared, isShared } from './shared.js';
 import { parallelSync } from './pool.js';
@@ -159,29 +159,29 @@ export function descentCells(x, a, b) {
   }
 }
 
-/** Accumulate w down a drainage { order, count, rcv, pass, rcv2, split }: out_i = w_i + Σ donors' out × their pass (a distributary's `split` of it to its `rcv2`). */
-export function accumulatePass({ order, count, rcv, pass, rcv2, split }, w, out) {
+/** Accumulate w down a drainage { order, count, activeFrom, rcv, pass, rcv2, split }: out_i = w_i + Σ donors' out × their pass (a distributary's `split` of it to its `rcv2`). */
+export function accumulatePass({ order, count, activeFrom = 0, rcv, pass, rcv2, split }, w, out) {
   out.set(w);
-  for (let k = count - 1; k >= 0; k--) {
+  for (let k = count - 1; k >= activeFrom; k--) {
     const i = order[k], r = rcv[i];
     if (r < 0) continue;
     const v = out[i] * pass[i], r2 = rcv2 ? rcv2[i] : -1;
-    if (r2 >= 0) { out[r] += v * (1 - split[i]); out[r2] += v * split[i]; } else out[r] += v;
+    if (r2 >= 0) { const s = split[i]; out[r] += v * (1 - s); out[r2] += v * s; } else out[r] += v;
   }
   return out;
 }
 
 /** accumulatePass where w holds draws (negative): each cell's flow clipped at none before it passes on, so a draw takes only what reaches it. */
-export function drawnPass({ order, count, rcv, pass, rcv2, split }, w, out) {
+export function drawnPass({ order, count, activeFrom = 0, rcv, pass, rcv2, split }, w, out) {
   out.set(w);
-  for (let k = count - 1; k >= 0; k--) {
+  for (let k = count - 1; k >= activeFrom; k--) {
     const i = order[k], r = rcv[i];
     if (out[i] < 0) out[i] = 0;
     if (r < 0) continue;
     const v = out[i] * pass[i], r2 = rcv2 ? rcv2[i] : -1;
-    if (r2 >= 0) { out[r] += v * (1 - split[i]); out[r2] += v * split[i]; } else out[r] += v;
+    if (r2 >= 0) { const s = split[i]; out[r] += v * (1 - s); out[r2] += v * s; } else out[r] += v;
   }
-  for (let i = 0; i < out.length; i++) if (out[i] < 0) out[i] = 0;
+  for (let k = 0; k < activeFrom; k++) { const i = order[k]; if (out[i] < 0) out[i] = 0; }
   return out;
 }
 
@@ -230,7 +230,30 @@ function factor(phi) {
  */
 export function diffuseCells(x, a, b) {
   if (x.cOff) {
-    const { cOff, cNbr, cW, cWT, thick, hc, hn, dT } = x;
+    const { cOff, cNbr, cW, cWT, thick, hc, hn, dT, mu, nu, wt, hPrev, tCur, tPrev } = x;
+    if (mu != null) {
+      if (thick) {
+        for (let c = a; c < b; c++) {
+          const hi = hc[c];
+          let dh = 0, dt = 0;
+          for (let t = cOff[c], e = cOff[c + 1]; t < e; t++) {
+            const d = hc[cNbr[t]] - hi;
+            dh += cW[t] * d;
+            dt += cWT[t] * d;
+          }
+          hn[c] = mu * hi + nu * hPrev[c] + wt * dh;
+          dT[c] = mu * tCur[c] + nu * tPrev[c] + wt * dt;
+        }
+      } else {
+        for (let c = a; c < b; c++) {
+          const hi = hc[c];
+          let dh = 0;
+          for (let t = cOff[c], e = cOff[c + 1]; t < e; t++) dh += cW[t] * (hc[cNbr[t]] - hi);
+          hn[c] = mu * hi + nu * hPrev[c] + wt * dh;
+        }
+      }
+      return;
+    }
     if (thick) {
       for (let c = a; c < b; c++) {
         const hi = hc[c];
@@ -325,30 +348,69 @@ export class Landscape {
    * `drainage`: the rivers' own, which end at closed lakes and pass on spilling lakes'
    * overflow).
    */
-  monthly(runoffM, rt = null, draw = null, draw12 = null) {
-    const n = this.grid.n, out = new Float32Array(12 * n);
+  monthly(runoffM, rt = null, draw = null, draw12 = null, outBuf = null) {
+    const n = this.grid.n, out = outBuf && outBuf.length === 12 * n ? outBuf : new Float32Array(12 * n);
     if (!this.r) return out;
-    const toM3s = 1e6 * 12 / 3.156e7;     // km² · m a month → m³/s
+    const toM3s = 1e6 * 12 / 3.156e7, invToM3s = 1 / toM3s;     // km² · m a month → m³/s
     // The twelve months down the drainage together, in one pass over the order; a draw (m³/s, the people's
     // canals: Planet.canals) taken evenly over the months from what reaches it, never past none, and one by
     // month (`draw12`, twelve a cell: the floods' evaporation, src/engine/floods.js) alike.
     const q = this.q12 || (this.q12 = new Float64Array(12 * n)), base = this.base, A = this.areaKm;
-    const { order, count, rcv } = rt || this.r, pass = rt ? rt.pass : null, rcv2 = rt ? rt.rcv2 : null, split = rt ? rt.split : null;
-    for (let i = 0, o = 0; i < n; i++, o += 12) {
-      if (base[i]) { for (let m = 0; m < 12; m++) q[o + m] = 0; continue; }
-      const a = A[i], dr = draw && draw[i] > 0 ? draw[i] / toM3s : 0;
-      for (let m = 0; m < 12; m++) q[o + m] = a * runoffM[o + m] - dr - (draw12 ? draw12[o + m] / toM3s : 0);
+    const d = rt || this.r, { order, count, rcv } = d, activeFrom = d.activeFrom || 0;
+    const pass = rt ? rt.pass : null, rcv2 = rt ? rt.rcv2 : null, split = rt ? rt.split : null;
+    const drawn = !!(draw || draw12);
+    // Only touch active cells (skipping open ocean cells that never carry or receive flow).
+    for (let k = activeFrom; k < count; k++) {
+      const i = order[k], o = 12 * i;
+      if (base[i]) {
+        if (outBuf) { out[o] = out[o+1] = out[o+2] = out[o+3] = out[o+4] = out[o+5] = out[o+6] = out[o+7] = out[o+8] = out[o+9] = out[o+10] = out[o+11] = 0; }
+        continue;
+      }
+      const a = A[i];
+      if (!drawn) {
+        q[o] = a * runoffM[o]; q[o+1] = a * runoffM[o+1]; q[o+2] = a * runoffM[o+2]; q[o+3] = a * runoffM[o+3];
+        q[o+4] = a * runoffM[o+4]; q[o+5] = a * runoffM[o+5]; q[o+6] = a * runoffM[o+6]; q[o+7] = a * runoffM[o+7];
+        q[o+8] = a * runoffM[o+8]; q[o+9] = a * runoffM[o+9]; q[o+10] = a * runoffM[o+10]; q[o+11] = a * runoffM[o+11];
+      } else {
+        const dr = draw && draw[i] > 0 ? draw[i] * invToM3s : 0;
+        for (let m = 0; m < 12; m++) q[o + m] = a * runoffM[o + m] - dr - (draw12 ? draw12[o + m] * invToM3s : 0);
+      }
     }
-    const drawn = draw || draw12;
-    for (let k = count - 1; k >= 0; k--) {
-      const i = order[k], r = rcv[i], oi = 12 * i;
-      if (drawn) for (let m = 0; m < 12; m++) if (q[oi + m] < 0) q[oi + m] = 0;
+    for (let k = count - 1; k >= activeFrom; k--) {
+      const i = order[k], r = rcv[i];
       if (r < 0) continue;
-      const r2 = rcv2 ? rcv2[i] : -1, p = (pass ? pass[i] : 1) * (r2 >= 0 ? 1 - split[i] : 1), or = 12 * r;
-      for (let m = 0; m < 12; m++) q[or + m] += q[oi + m] * p;
-      if (r2 >= 0) { const p2 = (pass ? pass[i] : 1) * split[i], o2 = 12 * r2; for (let m = 0; m < 12; m++) q[o2 + m] += q[oi + m] * p2; }
+      const oi = 12 * i;
+      if (drawn) for (let m = 0; m < 12; m++) if (q[oi + m] < 0) q[oi + m] = 0;
+      const r2 = rcv2 ? rcv2[i] : -1, p0 = pass ? pass[i] : 1;
+      if (!base[r]) {
+        const p = r2 >= 0 ? p0 * (1 - split[i]) : p0, or = 12 * r;
+        q[or] += q[oi] * p; q[or+1] += q[oi+1] * p; q[or+2] += q[oi+2] * p; q[or+3] += q[oi+3] * p;
+        q[or+4] += q[oi+4] * p; q[or+5] += q[oi+5] * p; q[or+6] += q[oi+6] * p; q[or+7] += q[oi+7] * p;
+        q[or+8] += q[oi+8] * p; q[or+9] += q[oi+9] * p; q[or+10] += q[oi+10] * p; q[or+11] += q[oi+11] * p;
+      }
+      if (r2 >= 0 && !base[r2]) {
+        const p2 = p0 * split[i], o2 = 12 * r2;
+        q[o2] += q[oi] * p2; q[o2+1] += q[oi+1] * p2; q[o2+2] += q[oi+2] * p2; q[o2+3] += q[oi+3] * p2;
+        q[o2+4] += q[oi+4] * p2; q[o2+5] += q[oi+5] * p2; q[o2+6] += q[oi+6] * p2; q[o2+7] += q[oi+7] * p2;
+        q[o2+8] += q[oi+8] * p2; q[o2+9] += q[oi+9] * p2; q[o2+10] += q[oi+10] * p2; q[o2+11] += q[oi+11] * p2;
+      }
     }
-    for (let i = 0, o = 0; i < n; i++, o += 12) if (!base[i]) for (let m = 0; m < 12; m++) out[o + m] = (drawn ? Math.max(0, q[o + m]) : q[o + m]) * toM3s;
+    if (outBuf && this._mOutSteps !== this.steps) {
+      out.fill(0);
+      this._mOutSteps = this.steps;
+    }
+    for (let k = activeFrom; k < count; k++) {
+      const i = order[k];
+      if (base[i]) continue;
+      const o = 12 * i;
+      if (drawn) {
+        for (let m = 0; m < 12; m++) { const v = q[o + m]; out[o + m] = v > 0 ? v * toM3s : 0; }
+      } else {
+        out[o] = q[o] * toM3s; out[o+1] = q[o+1] * toM3s; out[o+2] = q[o+2] * toM3s; out[o+3] = q[o+3] * toM3s;
+        out[o+4] = q[o+4] * toM3s; out[o+5] = q[o+5] * toM3s; out[o+6] = q[o+6] * toM3s; out[o+7] = q[o+7] * toM3s;
+        out[o+8] = q[o+8] * toM3s; out[o+9] = q[o+9] * toM3s; out[o+10] = q[o+10] * toM3s; out[o+11] = q[o+11] * toM3s;
+      }
+    }
     return out;
   }
 
@@ -412,10 +474,38 @@ export class Landscape {
     this.settle();
   }
 
-  /** The step's end: the elevation and the sea on the new crust. */
+  /** The step's end: the elevation on changed cells and the sea on the new crust. */
   settle() {
     this.steps++;
-    this.tec.updateElevation();
+    const tec = this.tec, n = this.grid.n, phi = tec.phi, h = tec.h, elev = tec.elev, subs = tec.subs;
+    const load = tec.load, swell = tec.swell, fc = tec.flexc, trench = tec.trench, dyn = tec.dyn;
+    const dh = this.dh, sed = this.dhSea, invRM = 1 / RHO_MANTLE, dRho = RHO_CONTINENTAL - RHO_OCEANIC;
+    const s0 = tec.seaLevel, sBot = s0 - 0.05, sTop = s0 + 0.08;
+    let coastMoved = false;
+    for (let i = 0; i < n; i++) {
+      const f = phi[i];
+      if (f < CONTINENTAL && dh[i] === 0 && (!sed || sed[i] === 0)) continue;
+      const oldE = elev[i];
+      const sa = f < 1 ? (f < CONTINENTAL ? subs[i] : subsidence(tec.t - tec.tf[i])) : 0;
+      const rho = RHO_OCEANIC + dRho * f;
+      const newE = h[i] * (1 - rho * invRM) - (1 - f) * sa + (load ? load[i] : 0) + (swell ? swell[i] : 0) + (fc ? fc[i] : 0) + trench[i] + dyn[i];
+      elev[i] = newE;
+      if ((oldE < sTop && newE >= sTop) || (oldE >= sTop && newE < sTop) || (oldE < sBot && newE >= sBot) || (oldE >= sBot && newE < sBot)) coastMoved = true;
+    }
+    if (tec.water > 0) {
+      if (!coastMoved && tec.seaSolves > 0 && tec.cutHeld === 0 && tec.boiled === 0) {
+        const s = solveSeaLevel(this.grid, elev, tec.seaWater(), s0, null);
+        if (Math.abs(s - s0) < 0.015) {
+          let ocean = 0;
+          const sea = tec.sea, area = this.grid.area;
+          for (let i = 0; i < n; i++) { if (sea[i] && !(elev[i] < s)) sea[i] = 0; if (sea[i]) ocean += area[i]; }
+          tec.oceanArea = ocean; tec.seaLevel = s; tec.datum = s;
+          tec.waterSolved = tec.iceWater + tec.lakeWater; tec.seaSolves++;
+          return;
+        }
+      }
+      tec.solveSea();
+    }
   }
 
   /** The rivers' part of a step: cut, carry and deposit, written into the plates' crust. */
@@ -577,17 +667,23 @@ export class Landscape {
       this.cW = shared(Float64Array, 2 * eg.length); this.cWT = shared(Float64Array, 2 * eg.length);
     }
     // The substeps run on the continental cells packed together (local index c, cell C[c]),
-    // with per-edge weights pre-multiplied once before the substep loop.
-    const { kap, kapT, C, nc, sub, ds } = this.plan(dt), loc = this.loc, dT = this.dT, Ac = this.Ac;
-    let hc = this.hc, hn = this.hn, thick = false;
-    for (let c = 0; c < nc; c++) { const i = C[c]; loc[i] = c; hc[c] = h[i]; Ac[c] = 1 / A[i]; dT[c] = 0; if (kapT[i] > 0) thick = true; }
+    // using 1st-order Runge-Kutta-Legendre (RKL1) super-time-stepping: s stages achieve s(s+1)/2
+    // explicit stability while conserving crustal volume exactly to machine precision.
+    const { kap, kapT, C, nc, sub } = this.plan(dt), loc = this.loc, Ac = this.Ac;
+    const stages = sub <= 1 ? 1 : Math.ceil((-1 + Math.sqrt(1 + 8 * sub)) * 0.5);
+    const omega1 = 2 / (stages * (stages + 1));
+    if (!this.hp) { this.hp = shared(Float64Array, n); this.dT1 = shared(Float64Array, n); this.dT2 = shared(Float64Array, n); }
+    let h0 = this.hc, h1 = this.hn, h2 = this.hp;
+    let t0 = this.dT, t1 = this.dT1, t2 = this.dT2;
+    let thick = false;
+    for (let c = 0; c < nc; c++) { const i = C[c]; loc[i] = c; h0[c] = h[i]; Ac[c] = 1 / A[i]; t0[c] = 0; t1[c] = 0; if (kapT[i] > 0) thick = true; }
     const off = this.dOff, edge = this.dEdge, other = this.dOther, EG = this.dEG;
     const cOff = this.cOff, cNbr = this.cNbr, cW = this.cW, cWT = this.cWT;
     let pEdge = 0;
-    const halfDs = 0.5 * ds;
+    const halfDt1 = 0.5 * dt * omega1;
     for (let c = 0; c < nc; c++) {
       cOff[c] = pEdge;
-      const i = C[c], ki = kap[i], ti = kapT[i], fac = halfDs * Ac[c];
+      const i = C[c], ki = kap[i], ti = kapT[i], fac = halfDt1 * Ac[c];
       for (let t = off[i], e = off[i + 1]; t < e; t++) {
         const j = other[t], kj = kap[j];
         if (kj < 0) continue;
@@ -599,10 +695,17 @@ export class Landscape {
       }
     }
     cOff[nc] = pEdge;
-    for (let s = 0; s < sub; s++) {
-      parallelSync('diffuse', diffuseCells, { cOff, cNbr, cW, cWT, thick, hc, hn, dT }, nc);
-      const t = hc; hc = hn; hn = t;
+    // Stage 1: h1 = h0 + omega1 * dt * L(h0)
+    parallelSync('diffuse', diffuseCells, { cOff, cNbr, cW, cWT, thick, hc: h0, hn: h1, dT: t1 }, nc);
+    let hPrev = h0, hCur = h1, hNext = h2;
+    let tPrev = t0, tCur = t1, tNext = t2;
+    for (let j = 2; j <= stages; j++) {
+      const mu = (2 * j - 1) / j, nu = -(j - 1) / j;
+      parallelSync('diffuse', diffuseCells, { cOff, cNbr, cW, cWT, thick, hc: hCur, hn: hNext, dT: tNext, mu, nu, wt: mu, hPrev, tCur, tPrev }, nc);
+      const th = hPrev; hPrev = hCur; hCur = hNext; hNext = th;
+      const tt = tPrev; tPrev = tCur; tCur = tNext; tNext = tt;
     }
+    const hc = hCur, dT = tCur;
     // The change into the plates' crust: the surface's gain at sea goes on seaward; then every
     // world cell reads its frame cell back, so world cells that share one all see its sum.
     const plates = tec.plates, owner = tec.owner, ref = tec.ref, base = this.base;

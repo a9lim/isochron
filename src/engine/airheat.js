@@ -40,7 +40,7 @@ export const AIRHEAT = {
   SEASONS: 1,            // the year's mean wind carries the seasons' harmonics too (1), or the mean alone (0)
   CROSS: 1,              // the seasons' winds carry heat (1), or the year's mean wind alone (0)
   RHO_CP: 1206,          // J m⁻³ K⁻¹: air's, at the surface
-  CG: [1e-5, 60, 4],     // ψ's Poisson solves: relative residual, iterations at most (warm-started), a slice's (the flows are ψ's differences, so free of divergence whatever ψ's error; their strength isn't)
+  CG: [5e-4, 40, 4],     // ψ's Poisson solves: relative residual, iterations at most (warm-started), a slice's (the flows are ψ's differences, so free of divergence whatever ψ's error; their strength isn't)
 };
 
 const R = 6.371e6;
