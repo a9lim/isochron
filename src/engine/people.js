@@ -558,7 +558,7 @@ export const PEOPLE = {
   AER: 0.11, Z_SCRUB: 2,                            // sulfate's forcing, W/m² per Pg C/yr of coal (~−1.1 at 10, from memory), scrubbed e-fold per Z_SCRUB
   // AI (speculation): capability from effective compute, labour from compute, bodies from robots
   ALG: 0.8,                                        // AI's efficiency: algorithms' share, on learning (research-weighted, `za`), against hardware's on production (log ratio of algorithms' ~3×/yr to FLOP per dollar's ~1.35×/yr, Epoch, from memory; a9, batch 1c): AI needs science first, its chips second
-  Z_AI: 10.2, B_MAX: 1, SIGMA: 0.5,                 // knowledge where AI's efficiencies are referenced: the dial (the singularity) comes ~28 yr after the world's people pass 6 billion, as late 2027 is after 1999 (a9; at 10.35, ~43 yr after; 9.88 with batch 4.5's leader's run, 9.81 with the peoples a mosaic over the torus, 9.84 with them whole, 10.2 with the states at the economy's pace), early takeoff ~5 yr before it at ~26 sy a person (Earth's ~20–25); the automatable share's most; the tasks' elasticity
+  Z_AI: 9.7, B_MAX: 1, SIGMA: 0.5,                  // knowledge where AI's efficiencies are referenced: the dial (the singularity) comes ~28 yr after the world's people pass 6 billion, as late 2027 is after 1999 (a9; at 10.35, ~43 yr after; 9.88 with batch 4.5's leader's run, 9.81 with the peoples a mosaic over the torus, 9.84 with them whole, 10.2 with the states at the economy's pace, 9.7 with rivalry's lift held to a whole share), early takeoff ~5 yr before it at ~26 sy a person (Earth's ~20–25); the automatable share's most; the tasks' elasticity
   X20: 8.08, THETA_C: 40, FLOP_GAP: 4,              // log₁₀ effective compute (sy of compute × e^{θ_C (z − Z_AI)}) where 20% of cognitive tasks automate; ~98% FLOP_GAP orders on (Davidson's FLOP gap, from memory). θ_C: AI's efficiency (algorithms and hardware) is its own fast field, so effective compute grows ~10×/yr at early takeoff (frontier training compute ~4–5×/yr and algorithms ~3×/yr, Epoch, from memory) where general TFP grows a few %/yr. (8.7 with S_IT at 5%: lowered by S_IT's log ratio, so the timeline holds.)
   GAP_P: 1.5, PHI: 0.5, SIGMA_G: 0.5,               // physical tasks need GAP_P orders more (Moravec, speculation); their share of production's tasks (~half, from memory); cognitive against physical, elasticity
   // Ordinary computing's share of investment past energy (compute exists before AI pays): Earth's
@@ -668,8 +668,9 @@ export const PEOPLE = {
   // What states do (speculation): war's toll where allegiance moves, W_DEATH of those changing hands and W_WORKS
   // of the works by the share moved; the state's granaries widen a place's store × (1 + G_STATE × the share held);
   // trade across a border at B_TRADE (McCallum's border effect, ~2–20× by era and estimate, from memory); rivalry
-  // with peer states lifts new ideas × (1 + K_RIVAL × the border's share facing them; a9: contested, so weak).
-  W_DEATH: 0.05, W_WORKS: 0.2, G_STATE: 0.5, B_TRADE: 0.5, K_RIVAL: 0.2,
+  // with peer states lifts new ideas × (1 + K_RIVAL × the border's share facing them; a9: contested, so weak). The
+  // toll's refugees and captives move together at most every DT_TOLL years (each place's year's: `settle`).
+  W_DEATH: 0.05, W_WORKS: 0.2, G_STATE: 0.5, B_TRADE: 0.5, K_RIVAL: 0.2, DT_TOLL: 1,
   // Empires (batch 2b, landing 1; synthesis): power projected past a state's own people, F_PROJ of a place's
   // region's arms (garrisons and the troops raised there) e-fold over LP of route cost from the capital, LP =
   // L_PROJ × i/(i + I_PROJ), i the industry of the state's core (steam navies and the telegraph, which a
@@ -2778,6 +2779,22 @@ export class People {
     const bad = a => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return i; return -1; };
     for (const k of ['Ntot', 'zc', 'zl', 'M', 'K', 'Out', 'goods', 'ind', 'lfp']) { const a = this[k]; if (!a) continue; const i = bad(a); if (i >= 0) throw new Error(`${phase}: ${k}[${i}] = ${a[i]} (N ${this.Ntot[i]}, z ${this.zc[i]}, zl ${this.zl[i]}, K ${this.K[i]}, M ${this.M[i]}, ind ${this.ind[i]}, out ${this.Out[i]}) at t ${this.t.toFixed(1)}, ${this.people.toPrecision(3)} people; not finite there: ${this.unfinite(i)}`); }
     for (const k of ['Kf', 'Kc', 'Kq', 'Kr', 'Y', 'S', 'z', 'sA', 'Ef', 'Er']) if (!Number.isFinite(this.econ[k])) throw new Error(`${phase}: econ.${k} = ${this.econ[k]} at t ${this.t.toFixed(1)} (Lh ${this.econ.Lh}, z ${this.econ.z})`);
+    // The states', which the rest read a step later: their places' arrays and each live state's numbers, after the
+    // phases that write them (the spread carries allegiance).
+    const pol = this.pol;
+    if (!pol || (phase !== 'states' && phase !== 'spread')) return;
+    for (const k of ['s', 'S', 'fr', 'rv', 'flux', 'arm', 'pi0', 'rA', 'rY', 'nat', 'd', 'ex', 'tribT']) {
+      const a = pol[k], i = a ? bad(a) : -1;
+      if (i < 0) continue;
+      // the place's people, its ways' total, arms and holder, and its land neighbours'
+      const c = Math.floor(i / (a.length / this.nL)), E = this.E, ids = this.ids, at = b => `N ${this.Ntot[b]} T ${ids.T[b]} arm ${pol.arm[b]} own ${pol.owner(b)}`, nb = [];
+      for (let e = E.off[c]; e < E.off[c + 1]; e++) if (!E.hop[e]) nb.push(`${E.nb[e]}: ${at(E.nb[e])}`);
+      throw new Error(`${phase}: pol.${k}[${i}] = ${a[i]} at t ${this.t.toFixed(1)} (${at(c)}; ${nb.join('; ')}); not finite there: ${this.unfinite(c)}`);
+    }
+    for (const k of pol.live) {
+      const q = pol.list[k];
+      for (const f of ['N', 'A', 'P', 'G', 'coh', 'kap', 'y', 'ind', 'f', 'L', 'LP', 'w', 'bal', 'aN', 'supSea']) if (q[f] !== undefined && q[f] !== null && Number.isNaN(q[f])) throw new Error(`${phase}: state ${k}.${f} = NaN at t ${this.t.toFixed(1)} (N ${q.N}, A ${q.A}, coh ${q.coh}, kap ${q.kap}, G ${q.G}, cap ${q.cap}, camp ${q.camp}, area ${q.area})`);
+    }
   }
 
   /** Every value at cell c that isn't finite: the people's per-cell arrays, the habitat's (H), the planet's fields (`rates`), the scalars capacity reads. */

@@ -374,6 +374,10 @@ test("migration settles where crowding against real income is even, a schooled b
   // Refugees: those fleeing a place go to its land neighbours by their room, and no one is made or lost.
   const N0 = q.Ntot.reduce((a, b) => a + b, 0), c0 = 5, got = q.flee(c0, 100);
   assert.ok(got === 100 && Math.abs(q.Ntot.reduce((a, b) => a + b, 0) - N0) < 1e-6 * N0, `${got} housed`);
+  // War's refugees wait in place and leave with the year's (Polities.settle): the same, and none left waiting.
+  const n5 = q.Ntot[c0];
+  q.pol.fleeQ[c0] = 100; q.pol.settle();
+  assert.ok(Math.abs(n5 - q.Ntot[c0] - 100) < 1e-9 * n5 && Math.abs(q.Ntot.reduce((a, b) => a + b, 0) - N0) < 1e-6 * N0 && q.pol.fleeQ[c0] === 0, `${n5 - q.Ntot[c0]} left`);
 });
 
 test('the wet bulb is the psychrometer\'s within Stull\'s ~1 K', () => {

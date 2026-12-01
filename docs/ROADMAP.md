@@ -41,6 +41,8 @@ a9's four, one batch before the game; landed and deployed 2026-12-01 (Z_AI 10.2:
 3. **Fallen provinces**: held back (a9, 2026-12-01; `docs/CALIBRATION.md`, *Stateless gaps*).
 4. **The orbit**: the People scenario runs Earth's orbit from its first people's past (`EARTH_PEOPLE_EPOCH`), so its dial falls about today; ice that answers the orbit is the climate round's.
 
+**After it** (a9 saw the page break in the industrial era, 2026-12-01): two neighbouring places emptied but for a trace of their ways made a frontier's 0/0, which the daily states met often, and it reached the economy through cohesion and rivalry; a share outliving its deliverers lifted a place's ideas ~10¹⁴-fold by rivalry, sending its knowledge to Z_SAT and the step to hours (a draw frozen); bounded, the industrial era runs on history's calendar and Z_AI is 9.7 (the dial 2027.0 by the people's 6 billion, 8.05 B; four draws). Speed: war's refugees and captives move once a year (`DT_TOLL`), where every peopled place's had moved each step (~40% of the states' step), and the states' step trimmed exactly. `People.check` (the page's) reads the states too.
+
 ## Then: the game (batch 5)
 
 Parked behind batch 4 (a9, 2026-11-25). Its last act takes the race's coordination, safety and claims (a9, 2026-11-28; the race's economics are batch 4.5's). The endings' draw reads a state (seam rule 4).

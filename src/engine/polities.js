@@ -131,7 +131,8 @@
 //               the world's best production passes Z_GUN over W_GUN (Perdue, from memory).
 // Captives (batch 4b; batch 3's deferred forced migration): war's toll is deaths, refugees (F_FLEE) and captives
 // (F_CAPT), from where allegiance moves and from the raids on the stateless; the captives are carried where
-// coerced labour earns most (People.captives), carrying who they are and their immunity, not their state.
+// coerced labour earns most (People.captives), carrying who they are and their immunity, not their state. The
+// refugees and captives move once a year (DT_TOLL, `settle`), the dead at once.
 // Coercion's weight falls as schooling and the media spread (`coer`: abolition, one norm for serfdom and slavery).
 // What states do (landing 2): each place's national share of its cities' food goes to its states'
 // capitals and the capitals' works labour back to it (People.foodshed, feed: roads and works out from
@@ -226,6 +227,7 @@ export class Polities {
     this.id = new Int32Array(KP * nL).fill(-1);   // each place's polities, strongest first
     this.s = new Float64Array(KP * nL);           // their shares of its people
     this.flux = new Float64Array(nL);             // people changing hands a year (war), the last step's
+    this.fleeQ = new Float64Array(nL); this.tollT = 0;   // war's refugees waiting to leave each place, and the years since they last did (`settle`)
     this.d = new Float64Array(nL);                // the share of each place's people with something to deliver
     this.arm = new Float64Array(nL);              // its arms a person (the horse)
     this.pi0 = new Float64Array(nL);              // its own resistance
@@ -448,11 +450,15 @@ export class Polities {
     for (const k of live) list[k].pjOn = false;
     if (proj.length) {
       const pg = pp.pathogens, hS = pg && pg.live.length ? pg.strangers(rt) : null, u = this.uBuf || (this.uBuf = new Float64Array(pg ? pg.K : 1));
+      const hq = this.hqBuf && this.hqBuf.length === nm ? this.hqBuf : (this.hqBuf = new Float64Array(nm));
       for (const k of proj) {
         const q = list[k], pw = q.pw && q.pw.length === nm ? q.pw : (q.pw = new Float32Array(nm));
         q.pjOn = true;
         const mf = hS ? pp.mortF(q.cap) : 0;
         if (hS) pg.vulnerable(q.cap, u);
+        // Its people's deaths among each market's strangers' pathogens, h = Σ_p hS[p, m] u[p], summed in the
+        // pathogens' order a market at a time (by rows: the strangers' table is a pathogen's row of markets).
+        if (hS && mf > 0) { hq.fill(0); for (const p of pg.live) { const o = p.slot * nm, up = u[p.slot]; for (let m = 0; m < nm; m++) hq[m] += hS[o + m] * up; } }
         // (A market past reach on every layer's cost, the least of them, is skipped unweighed.)
         const RS = rt.R ? rt.R.S : null, RO = RS && q.nu > rt.C.NU_MIN ? rt.R.O : null, RI = RS && q.sI > 1e-6 ? rt.R.I : null, far = q.o0 + q.LP * 13.8, row = q.m0 * nm;
         for (let m = 0; m < nm; m++) {
@@ -464,7 +470,7 @@ export class Polities {
           }
           let w = Math.exp(-(q.o0 + rt.between(q.m0, m, q.nu, q.sI, q.LP)) / q.LP);
           if (!(w > 1e-6)) { pw[m] = 0; continue; }
-          if (hS && mf > 0) { let h = 0; for (const p of pg.live) h += hS[p.slot * nm + m] * u[p.slot]; w /= 1 + h * mf * P.T_TOUR; }
+          if (hS && mf > 0) w /= 1 + hq[m] * mf * P.T_TOUR;
           pw[m] = w;
           const v = w * q.w, o = m * KJ;
           if (!(v > pjv[o + KJ - 1])) continue;
@@ -496,6 +502,9 @@ export class Polities {
     const seenK = this.seenK, slotK = this.slotK;
     let epoch = this.seenEpoch;
     cid.fill(-1); cpi.fill(0); tribK.fill(-1); tribT.fill(0);
+    // Each holder's arms at each place count as far as its capital supplies them there (`supply`), once a step.
+    const sf = this.sfBuf && this.sfBuf.length === KP * nL ? this.sfBuf : (this.sfBuf = new Float64Array(KP * nL));
+    for (let b = 0; b < nL; b++) for (let j = 0, ob = KP * b; j < KP; j++) { const k = id[ob + j]; if (k < 0) break; const sq = list[k].sup; sf[ob + j] = sq ? Math.max(sq[b], coastS && coastS[b] ? list[k].supSea : 0) : 1; }
     for (let c = 0; c < nL; c++) {
       if (!(d[c] > 0)) continue;
       const hd = dK[c] = T[c] > 0 ? W[5 * c + 1] / T[c] * (1 - ind[c]) : 0, adm = dH[c] > 0 ? hd / dH[c] : 1;
@@ -514,8 +523,7 @@ export class Polities {
           let h;
           if (seenK[k] === epoch) h = slotK[k];
           else { if (nk === 64) continue; h = nk++; seenK[k] = epoch; slotK[k] = h; lk[h] = k; la[h] = 0; }
-          const sq = list[k].sup;   // its arms there as far as its capital supplies them (`supply`)
-          la[h] += s[ob + j] * nb * (sq ? Math.max(sq[b], coastS && coastS[b] ? list[k].supSea : 0) : 1);
+          la[h] += s[ob + j] * nb * sf[ob + j];
         }
       }
       for (let j = 0, m = mo[c] * KJ; j < KJ; j++) {
@@ -572,7 +580,7 @@ export class Polities {
     // The norm binds as far as the rest of the world could deter the state gaining (collective security; speculation):
     // × φ(D), D what the others field against what it fields (G, the last step's), φ(D) = D²/(1 + D²), so a state
     // outweighing the rest together (the machines' arms) takes held land at war's pace.
-    const g = P.POL_G, a = 1 - Math.exp(-dt / P.T_WAR), aN = 1 - Math.exp(-dt / (P.T_WAR * (1 + P.K_NORM * this.norm))), flux = this.flux;
+    const g = P.POL_G, a = 1 - Math.exp(-dt / P.T_WAR), aN = 1 - Math.exp(-dt / (P.T_WAR * (1 + P.K_NORM * this.norm))), flux = this.flux, fleeQ = this.fleeQ;
     let GW = 0;
     for (const k of live) GW += list[k].G > 0 ? list[k].G : 0;
     for (const k of live) { const q = list[k], D = q.G > 0 ? (GW - q.G) / q.G : Infinity, ph = D === Infinity ? 1 : D * D / (1 + D * D); q.aN = 1 - Math.exp(-dt / (P.T_WAR * (1 + P.K_NORM * this.norm * ph))); }
@@ -616,8 +624,9 @@ export class Polities {
       if (mv > 1e-6) {
         // (F_FLEE of the toll flee to the neighbours' room, carrying who they are, not their state: People.flee;
         // F_CAPT of it are taken captive, carried where coerced labour earns most: People.captives)
-        const lost = N[c] * P.W_DEATH * 0.5 * moved, fled = P.F_FLEE > 0 && pp.flee ? pp.flee(c, P.F_FLEE * lost) : 0;
-        N[c] -= lost - fled;
+        // (the dead go now; the refugees wait in place to leave with the year's, `settle`)
+        const lost = N[c] * P.W_DEATH * 0.5 * moved, fq = P.F_FLEE > 0 && pp.flee ? P.F_FLEE * lost : 0;
+        N[c] -= lost - fq; fleeQ[c] += fq;
         if (P.F_CAPT > 0 && pp.capture) pp.capture(c, P.F_CAPT * lost);
         const kw = 1 - P.W_WORKS * mv;
         pp.works[c] *= kw;
@@ -655,7 +664,7 @@ export class Polities {
         if (main[b] < 0 || (oc >= 0 && ob === oc)) continue;
         const wb = main[b] % 5, way = ((wb === 0 || wb === 1) && wc >= 3) || ((wc === 0 || wc === 1) && wb >= 3) ? 1 : 0;
         const meta = Math.max(way, ob >= 0 && ob !== oc ? P.W_RIVAL : 0, 1 - 1 / (1 + ids.d2(main[c], main[b]) / D2)), mb = N[b] * arm[b];
-        f += meta * mb / (mb + mc);
+        if (mb + mc > 0) f += meta * mb / (mb + mc);   // (two places emptied but for a trace of their ways face no one)
       }
       fr[c] = deg ? f / deg : 0;
       // At least the nation's: schooling makes cohesion everyone's, not only the marches' (Gellner's
@@ -721,7 +730,7 @@ export class Polities {
     const rv = this.rv;
     for (let c = 0; c < nL; c++) {
       let x = 0;
-      for (let j = 0; j < KP; j++) { const k = id[KP * c + j]; if (k < 0) break; const q = list[k]; if (q.ra > 0 && d[c] > 0) x += s[KP * c + j] / d[c] * q.rb / q.ra; }
+      for (let j = 0; j < KP; j++) { const k = id[KP * c + j]; if (k < 0) break; const q = list[k]; if (q.ra > 0 && d[c] > 0) x += Math.min(1, s[KP * c + j] / d[c]) * q.rb / q.ra; }   // (held at most whole: a share outlives its deliverers by T_WAR)
       rv[c] = 1 + P.K_RIVAL * x;
     }
     // Fiscal capacity, each state's (Tilly's war made the state; Besley and Persson's investment in it,
@@ -829,10 +838,27 @@ export class Polities {
       const x2 = herd ? xh : xc, r = P.R_FORM * (herd ? ride : 1 + P.K_NATF * nat[c]) * x2 / (1 + x2) * free / dd;
       if (this.rng.uniform() < 1 - Math.exp(-r * dt)) this.found(c, free, herd);
     }
-    if (pp.captives) pp.captives();
+    this.tollT += dt;
+    if (this.tollT >= P.DT_TOLL) { this.tollT = 0; this.settle(); }
     this.count();
     this.recolour();
     this.snapshot();
+  }
+
+  /**
+   * War's toll moves once a year (DT_TOLL): each place's year's refugees flee to its neighbours' room together
+   * (People.flee: those with nowhere to go die, as at once), and the year's captives are carried (People.captives).
+   * (Moved each step, as allegiance moves a hair in every peopled place each day, their carrying was ~40% of the
+   * states' step; yearly, the draws read the same.)
+   */
+  settle() {
+    const pp = this.pp, N = pp.Ntot, q = this.fleeQ;
+    if (pp.flee) for (let c = 0; c < pp.nL; c++) {
+      const n = Math.min(q[c], N[c]);
+      q[c] = 0;
+      if (n > 0) { const fled = pp.flee(c, n); N[c] -= n - fled; }   // (flee first: it takes its own from N[c])
+    }
+    if (pp.captives) pp.captives();
   }
 
   /**

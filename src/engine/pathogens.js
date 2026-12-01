@@ -469,11 +469,12 @@ export class Pathogens {
   }
   /** n people from a into b, holding Nb, at once (refugees, a voyage's founders). */
   mix(a, b, n, Nb) {
-    if (!this.live.length || !(n > 0)) return;
-    const nL = this.pp.nL, m = Math.max(0, Nb);
-    for (const q of this.live) {
-      const o = q.slot * nL;
-      this.s[o + b] = (this.s[o + b] * m + n * this.s[o + a]) / (m + n); this.e[o + b] = (this.e[o + b] * m + n * this.e[o + a]) / (m + n);
+    const live = this.live;
+    if (!live.length || !(n > 0)) return;
+    const nL = this.pp.nL, m = Math.max(0, Nb), mn = m + n, s = this.s, e = this.e;
+    for (let i = 0; i < live.length; i++) {
+      const o = live[i].slot * nL;
+      s[o + b] = (s[o + b] * m + n * s[o + a]) / mn; e[o + b] = (e[o + b] * m + n * e[o + a]) / mn;
     }
   }
 

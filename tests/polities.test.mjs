@@ -297,6 +297,25 @@ test('industry crosses a contested march almost as it crosses a border, and free
   assert.ok(apart(1, 2) > 0.99 && apart(0, 3) > 0.99, `schooled: ${apart(1, 2).toFixed(4)}, ${apart(0, 3).toFixed(4)}`);
 });
 
+test("rivalry lifts a place's ideas by its holders' rivals at most K_RIVAL, even where its deliverers have gone and a share outlives them", () => {
+  const pp = line({ params: { K_RIVAL: 0.2 } }), pol = pp.pol, n = pp.nL;
+  seat(pol, 50, 50); seat(pol, 150, 49);   // two peer states meeting between 100 and 101
+  pol.advance(1);
+  // Place 45 turns to foraging, its deliverers a trace, while its state's share relaxes over T_WAR.
+  pp.ids.W[5 * 45 + 3] = 1e-12 * pp.Ntot[45]; pp.ids.W[5 * 45] = pp.Ntot[45];
+  pol.advance(1);
+  const top = Math.max(...pol.rv);
+  assert.ok(pol.d[45] < 1e-9 && pol.rv[45] > 1 && top <= 1 + 0.2 + 1e-12, `rv at 45 ${pol.rv[45]}, the most ${top}`);
+});
+
+test("two neighbouring places emptied but for a trace of their ways weigh no frontier, and keep their cohesion", () => {
+  const pp = line({ params: { R_ASA: 0.07, D_ASA: 0.005 } }), pol = pp.pol;
+  seat(pol, 50, 20);
+  for (const c of [120, 121]) { pp.Ntot[c] = 0; pp.ids.T[c] = 1e-7; pp.ids.W[5 * c + 3] = 1e-7; }
+  pol.advance(1);
+  assert.ok(pol.fr.every(Number.isFinite) && pol.S.every(Number.isFinite), `fr ${pol.fr[120]}, S ${pol.S[120]}`);
+});
+
 test('the border norm slows conquest of a state\'s land, not the claiming of land no state holds', () => {
   // Two states, the media spanning the world (the norm ~1): a step later, the larger state's gain at a stateless
   // place is the same with the norm as without it, and at a place the other state holds it is aN/a of it,
