@@ -34,11 +34,17 @@
 //               loses heart. At least the nation's, A_NAT, as learning passes Z_NAT (Gellner).
 //               Collapse and secession need no rule of their own: the periphery falls below π₀ and
 //               goes stateless, and successor states found themselves at its cities.
+//   supply      (a9; synthesis) a state's arms count, and its projection reaches, as far as its holdings link a
+//               place to its capital (`supply`: the widest path, its weakest held share), so a piece cut off by
+//               other states' land is held by its own people alone; the sea links its coasts as it sails or steams.
+//   machines    (a9; speculation) the machines' work at a place (People.aiM) counts in its arms as K_MACH people each.
 //   founding    a place mostly stateless with a fed city founds a polity, at R_FORM × x²/(1 + x²) a
 //               year, x its city's people over N_STATE (Carneiro's circumscription is in π₀'s exit),
 //               uniting its region: the free share of its catchment, e-fold over its reach, its
 //               founders' cohesion COH0 brought to the places it takes (Ibn Khaldun's dynasty), its own
-//               cohesion (and a herders' state's riders) theirs from its first step (`tally`).
+//               cohesion (and a herders' state's riders) theirs from its first step (`tally`). Where a state
+//               held the place (its legacy ℓ, the share held, fading over T_LEG), the seat and rate are a
+//               successor's, N_SEC and R_SEC, as far as ℓ: a fallen province's governors and lords found petty states.
 //               A polity that loses its capital moves it to its largest city held, its cohesion ×
 //               CAP_LOSS; one holding fewer than N_DIE people is gone.
 // Empires (batch 2b, landing 1; synthesis):
@@ -79,7 +85,8 @@
 // a schooled colony founding its own state. A schooled stateless place founds as its nation's people stand in
 // for a city, × (1 + K_NATF × its schooling). The border norm (a9; Zacher's territorial integrity, from memory;
 // speculation as a mechanism): once the media span the world, a state gains a place another state holds at
-// T_WAR × (1 + K_NORM × the media's span, the people's mean), so conquest slows and borders freeze. Land no
+// T_WAR × (1 + K_NORM × the media's span, the people's mean × φ(D)), so conquest slows and borders freeze, as far as
+// the rest of the world could deter it (D what the others field against what it fields, φ(D) = D²/(1 + D²)). Land no
 // state holds it gains at T_WAR as before (slowed too, every share a place lost in the late industrial era's
 // churn came back eleven times slower than it went, and by the takeoff ~5% of the peopled land, a tenth of
 // North America's and Siberia's, had drained out of the states).
@@ -236,6 +243,7 @@ export class Polities {
     this.S = new Float64Array(nL).fill(pp.P.COH0); // each place's cohesion (asabiya)
     this.ex = new Float64Array(nL);               // the spare room among its land neighbours (its people's exit; src/engine/classes.js reads it too)
     this.fr = new Float64Array(nL);               // its metaethnic frontier's weight
+    this.leg = new Float64Array(nL);              // the administration it had, fading (a fallen province founds at its scale)
     this.rv = new Float64Array(nL).fill(1);       // its new ideas' lift by its states' rivals
     this.cid = new Int32Array(KC * nL); this.cpi = new Float64Array(KC * nL);
     this.list = [];                               // every polity yet: { cap, coh, born, died, hue, N, A, P, L, f; X (its identity), kap (its fiscal capacity), camp (a herders' state), steppe (founded as one); peakN, peakT, peakA, parent; O, pos, rev (office: src/engine/classes.js) }
@@ -250,7 +258,7 @@ export class Polities {
     this.ver = 0;                                 // bumped each step (for drawing)
   }
 
-  /** The polities over a step, every DT_POL years at least (borders move over generations). */
+  /** The polities over a step, at the economy's pace, at most every DT_POL years (a year: the takeoff's steps of hours would each cost a step). */
   step(dt) {
     this.owed += dt;
     if (this.owed < this.pp.P.DT_POL) return;
@@ -315,11 +323,13 @@ export class Polities {
     const nArm = this.nArm || (this.nArm = new Float64Array(nL));
     const nHerd = this.nHerd || (this.nHerd = new Float64Array(nL));
     const nSown = this.nSown || (this.nSown = new Float64Array(nL));
-    const goods = pp.goods, zl = pp.zl, zNat = P.Z_NAT, invWNat = 1 / P.W_NAT;
+    // The machines fight too (a9): the machines' work at a place (People.aiM, robots' and AI's in workers' worth) counts
+    // in its arms as K_MACH people each, armed as the place's are, held by its holders as its people are.
+    const goods = pp.goods, zl = pp.zl, zNat = P.Z_NAT, invWNat = 1 / P.W_NAT, aiM = pp.aiM && pp.aiM.length === nL ? pp.aiM : null, kM = P.K_MACH || 0;
     for (let b = 0; b < nL; b++) {
       const nb = N[b], tb = T[b];
       if (nb > 0) {
-        nArm[b] = nb * arm[b];
+        nArm[b] = (nb + (aiM ? kM * aiM[b] : 0)) * arm[b];
         if (tb > 0) {
           const rnt = nb / tb, o5 = 5 * b;
           nHerd[b] = rnt * W[o5 + 1];
@@ -405,6 +415,8 @@ export class Polities {
       const a = T[cap] > 0 ? (ids.lead[cap] >= 0 ? ids.lead[cap] : ids.main(cap)) : -1;
       if (a >= 0) for (let i = 0; i < 2; i++) { const x = q.X[i] + fX * wrap(X[2 * a + i] - q.X[i], TOR); q.X[i] = ((x % TOR) + TOR) % TOR; }
     }
+    this.supply();   // each state's link from its capital (`supply`), read by its arms and its projection below
+    const coastS = H.coast || null;
     // (Each state's cost to a market once a step: the places of a market share it.)
     const stamp = this.ver, nmk = rt.nm;
     const capCost = (q, c) => {
@@ -505,7 +517,8 @@ export class Polities {
           let h;
           if (seenK[k] === epoch) h = slotK[k];
           else { if (nk === 64) continue; h = nk++; seenK[k] = epoch; slotK[k] = h; lk[h] = k; la[h] = 0; }
-          la[h] += s[ob + j] * nb;
+          const sq = list[k].sup;   // its arms there as far as its capital supplies them (`supply`)
+          la[h] += s[ob + j] * nb * (sq ? Math.max(sq[b], coastS && coastS[b] ? list[k].supSea : 0) : 1);
         }
       }
       for (let j = 0, m = mo[c] * KJ; j < KJ; j++) {
@@ -525,7 +538,7 @@ export class Polities {
         // The troops raised there are armed as their rulers are: the region's arms at the state's wealth
         // against the region's (a place's own, a city's or a village's, flipped neighbours apart).
         let pw = 0;
-        if (q.pjOn) { const nx = nearGet(q, c); pw = nx >= 0 ? Math.exp(-nx / q.LP) : q.pw[moc] * Math.exp(-ownNc / q.LP); }
+        if (q.pjOn) { const nx = nearGet(q, c); pw = (nx >= 0 ? Math.exp(-nx / q.LP) : q.pw[moc] * Math.exp(-ownNc / q.LP)) * (q.sup ? Math.max(q.sup[c], coastS && coastS[c] ? q.supSea : 0) : 1); }
         const baseA = la[h] + (q.camp ? P.F_RIDE * (q.R || 0) : 0);
         let arms = baseA > 0 && x < 30 * q.L ? baseA * Math.exp(-x / q.L) : 0;
         if (pw > 0) arms += P.F_PROJ * rAc * (1 + ky * (q.y || 0)) * invRy * pw;
@@ -559,7 +572,13 @@ export class Polities {
     let mw = 0, mn = 0;
     if (P.K_NORM > 0) for (let c = 0; c < nL; c++) { if (!(N[c] > 0)) continue; const l = ids.idL(pp.zl[c]) / P.L_WORLD; mw += N[c] * (1 - Math.exp(-l * l)); mn += N[c]; }
     this.norm = mn > 0 ? mw / mn : 0;
+    // The norm binds as far as the rest of the world could deter the state gaining (collective security; speculation):
+    // × φ(D), D what the others field against what it fields (G, the last step's), φ(D) = D²/(1 + D²), so a state
+    // outweighing the rest together (the machines' arms) takes held land at war's pace.
     const g = P.POL_G, a = 1 - Math.exp(-dt / P.T_WAR), aN = 1 - Math.exp(-dt / (P.T_WAR * (1 + P.K_NORM * this.norm))), flux = this.flux;
+    let GW = 0;
+    for (const k of live) GW += list[k].G > 0 ? list[k].G : 0;
+    for (const k of live) { const q = list[k], D = q.G > 0 ? (GW - q.G) / q.G : Infinity, ph = D === Infinity ? 1 : D * D / (1 + D * D); q.aN = 1 - Math.exp(-dt / (P.T_WAR * (1 + P.K_NORM * this.norm * ph))); }
     const uk = new Int32Array(KP + KC), us = new Float64Array(KP + KC), up = new Float64Array(KP + KC), upg = new Float64Array(KP + KC), un = new Float64Array(KP + KC);
     const wkVals = Object.values(pp.wk), wiVals = Object.values(pp.wi);
     for (let c = 0; c < nL; c++) {
@@ -586,7 +605,7 @@ export class Polities {
       const own0 = id[o] >= 0 && s[o] >= 0.5 * d[c] ? id[o] : -1, dc = d[c], invDen = den > 0 ? 1 / den : 0, invDen2 = den2 > 0 ? 1 / den2 : 0;
       for (let i = 0; i < n; i++) {
         const tg = den > 0 && dc > 0 ? (list[uk[i]].camp ? sk * dH[c] * upg[i] * invDen : den2 > 0 ? pool * upg[i] * invDen2 : 0) : 0;
-        un[i] = us[i] + (tg - us[i]) * (tg > us[i] && own0 >= 0 && uk[i] !== own0 ? aN : a);
+        un[i] = us[i] + (tg - us[i]) * (tg > us[i] && own0 >= 0 && uk[i] !== own0 ? list[uk[i]].aN ?? aN : a);
         moved += Math.abs(un[i] - us[i]);
         // A state gaining the place replaces its elite by its capacity × the share gained (a conquest's barons, a
         // colony's officials; what it holds by tribute keeps its own: src/engine/peoples.js, `replace`).
@@ -669,7 +688,7 @@ export class Polities {
         const k = id[KP * c + j];
         if (k < 0) break;
         const q = list[k], w = s[KP * c + j] * N[c], wk = w * ids.simX(c, q.X);
-        q.N += w; q.A += w * arm[c]; q.coh += wk * Sc[c]; q.cw += wk; q.f += w * fr[c]; q.y += wk * pp.goods[c] / Math.max(N[c], 1e-9); q.ind += wk * ind[c];
+        q.N += w; q.A += (w + (aiM ? s[KP * c + j] * kM * aiM[c] : 0)) * arm[c]; q.coh += wk * Sc[c]; q.cw += wk; q.f += w * fr[c]; q.y += wk * pp.goods[c] / Math.max(N[c], 1e-9); q.ind += wk * ind[c];
         if (q.camp && T[c] > 0) { const h = Math.min(s[KP * c + j], W[5 * c + 1] / T[c]) * N[c]; q.hN += h; q.R += h * arm[c]; }
       }
     }
@@ -797,9 +816,26 @@ export class Polities {
     // them (× π₀^γ against its own and the states' powers there: herders count free to a herders' state
     // where a settled one holds all it can of them).
     // (A herders' place founds by whichever of the two gathers more, its city or its riders.)
+    // A fallen province founds at a province's scale (a9; synthesis): its legacy ℓ, the share its states held where
+    // one owned it (half or more: a province, its governors or its vassal lords; a contested march leaves none, or its
+    // marches founded states that fought their parents without end), remembered and fading over T_LEG, moves the seat a
+    // founding needs from N_STATE toward a successor's N_SEC and its rate from R_FORM toward R_SEC (geometrically), so
+    // a fallen state's provinces found petty states within decades; a gap stands where its cities fell with it. (By
+    // κ × the share held, the agrarian era's ~0.3 left its gaps as they were.)
+    // (A founding reads the legacy's mean over the step, ℓ (T_LEG/dt)(1 − e^{−dt/T_LEG}) where it fades: the agrarian era's
+    // steps of centuries had faded it within the step its state fell in.)
+    const leg = this.leg, fL = Math.exp(-dt / P.T_LEG), mL = dt > 0 ? (P.T_LEG / dt) * (1 - fL) : 1, lgS = this.lgS && this.lgS.length === nL ? this.lgS : (this.lgS = new Float64Array(nL));
+    for (let c = 0; c < nL; c++) {
+      let adm = 0;
+      if (d[c] > 0) for (let j = 0; j < KP; j++) { if (id[KP * c + j] < 0) break; adm += s[KP * c + j]; }
+      adm = d[c] > 0 && id[KP * c] >= 0 && s[KP * c] >= 0.5 * d[c] ? Math.min(1, adm / d[c]) : 0;   // a province's
+      lgS[c] = Math.max(adm, leg[c] * mL);
+      leg[c] = Math.max(adm, leg[c] * fL);
+    }
     if (city) for (let c = 0; c < nL; c++) {
       if (!(d[c] > 0)) continue;
-      const xc = (Math.max(city[c], nat[c] * N[c]) / P.N_STATE) ** 2;
+      const lg = lgS[c], nF = Math.pow(P.N_STATE, 1 - lg) * Math.pow(P.N_SEC, lg);
+      const xc = (Math.max(city[c], nat[c] * N[c]) / nF) ** 2;
       const xh = P.N_CAMP > 0 && nat[c] <= 0.5 && T[c] > 0 && W[5 * c + 1] >= 0.5 * T[c] ? this.ride * (1 + mH) * rH[c] * rSo[c] / (P.N_CAMP * P.N_CAMP) : 0;
       const herd = xh > xc;
       if (!herd && !(city[c] > 0 || nat[c] > 0.5)) continue;
@@ -810,13 +846,62 @@ export class Polities {
       if (!(free > 0.5 * dd)) continue;
       let ride = 1;
       if (herd) { let pc = 0; for (let j = 0; j < KC; j++) { const k = cid[KC * c + j]; if (k < 0) break; pc += Math.pow(cpi[KC * c + j], P.POL_G); } const p0 = Math.pow(pi0[c], P.POL_G); ride = p0 + pc > 0 ? p0 / (p0 + pc) : 1; }
-      const x2 = herd ? xh : xc, r = P.R_FORM * (herd ? ride : 1 + P.K_NATF * nat[c]) * x2 / (1 + x2) * free / dd;
+      const x2 = herd ? xh : xc, r = (herd ? P.R_FORM * ride : Math.pow(P.R_FORM, 1 - lg) * Math.pow(P.R_SEC, lg) * (1 + P.K_NATF * nat[c])) * x2 / (1 + x2) * free / dd;
       if (this.rng.uniform() < 1 - Math.exp(-r * dt)) this.found(c, free, herd);
     }
     if (pp.captives) pp.captives();
     this.count();
     this.recolour();
     this.snapshot();
+  }
+
+  /**
+   * Supply (a9; synthesis): each settled state's link from its capital to every place it holds or borders, the
+   * widest path through its own holdings: a path is as strong as the least held share h = s/d among the places it
+   * passes (the capital whole), short crossings (HOPS cells of sea or fewer) pass as land, and the open sea carries
+   * σ, the better of its capital's navigation and its core's steam, i/(i + I_PROJ). Into q.sup, each place's link
+   * by the soft map g(h) = h (1 + H_SUP)/(h + H_SUP) (a contested march carries nearly all, a cut nothing), and
+   * q.supSea, any coast's. Its arms count where it holds them, and its projection reaches, as far as they're
+   * supplied, so a piece cut off by other states' land is held by its own people alone (Boulding's gradient prices
+   * the distance, not whose land it crosses). A herders' state's riders carry their own (q.sup null: 1).
+   */
+  supply() {
+    const pp = this.pp, P = pp.P, nL = pp.nL, E = pp.E, coast = pp.H.coast || null, id = this.id, s = this.s, d = this.d, list = this.list, live = this.live;
+    const SEA = nL, Hs = P.H_SUP, g = x => (x > 0 ? x * (1 + Hs) / (x + Hs) : 0);
+    const best = this.supB && this.supB.length === nL + 1 ? this.supB : (this.supB = new Float64Array(nL + 1));
+    const m = E.off[nL], heap = this.supH && this.supH.k.length >= m + nL + 2 ? this.supH : (this.supH = new Heap(m + nL + 1));
+    const mine = [];
+    for (const k of live) mine[k] = [];
+    for (let c = 0; c < nL; c++) for (let j = 0; j < KP; j++) { const k = id[KP * c + j]; if (k < 0) break; if (mine[k]) mine[k].push(c); }
+    const hOf = (k, c) => { if (!(d[c] > 0)) return 0; for (let j = 0; j < KP; j++) { const kk = id[KP * c + j]; if (kk < 0) break; if (kk === k) return Math.min(1, s[KP * c + j] / d[c]); } return 0; };
+    for (const k of live) {
+      const q = list[k];
+      if (q.camp) { q.sup = null; continue; }
+      const sup = q.sup && q.sup.length === nL ? q.sup : (q.sup = new Float32Array(nL)), T = q.supT || (q.supT = []);
+      for (let i = 0; i < T.length; i++) sup[T[i]] = 0;
+      T.length = 0;
+      const sig = Math.max(q.nu || 0, (q.ind || 0) / ((q.ind || 0) + P.I_PROJ)), held = mine[k];
+      best[SEA] = 0; heap.n = 0;
+      best[q.cap] = 1; T.push(q.cap); heap.push(-1, q.cap);   // keyed −strength: the strongest first, exactly
+      while (heap.n) {
+        const u = heap.pop(), st = -heap.top;
+        if (st < best[u]) continue;
+        if (u === SEA) {
+          for (const v of held) if (coast[v] && st > best[v]) { if (!(best[v] > 0)) T.push(v); best[v] = st; heap.push(-st, v); }
+          continue;
+        }
+        const t = u === q.cap ? 1 : Math.min(st, hOf(k, u));
+        if (!(t > 0)) continue;
+        for (let e = E.off[u]; e < E.off[u + 1]; e++) {
+          if (E.hop[e] > P.HOPS) continue;   // the open sea goes by the sea's node
+          const v = E.nb[e];
+          if (t > best[v]) { if (!(best[v] > 0)) T.push(v); best[v] = t; heap.push(-t, v); }
+        }
+        if (coast && coast[u] && sig > 0) { const ts = Math.min(t, sig); if (ts > best[SEA]) { best[SEA] = ts; heap.push(-ts, SEA); } }
+      }
+      for (let i = 0; i < T.length; i++) { sup[T[i]] = g(best[T[i]]); best[T[i]] = 0; }
+      q.supSea = g(best[SEA]);
+    }
   }
 
   /**

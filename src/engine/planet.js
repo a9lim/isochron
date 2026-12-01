@@ -124,7 +124,7 @@ export class Planet {
     this.climate.runaway = this.runaway;
     // Minimal life: the plants' cover and its carbon, and the sea's inputs (src/engine/life.js).
     this.life = new Life(this);
-    this.orbit = new OrbitCycles(seed, opts.earth ? EARTH_CYCLES : null);
+    this.orbit = new OrbitCycles(seed, opts.earth ? EARTH_CYCLES : null, opts.orbitEpoch || 0);   // the People scenario's on Earth from its first people's past
     // The year: the anomaly, the volcanoes' veil, and (when plugged in) the soil and the lakes.
     this.volcanoes = new Volcanoes(this.tec, this.plumes, this.carbon, seed);
     this.year = new Year(this.climate, this.volcanoes, seed);

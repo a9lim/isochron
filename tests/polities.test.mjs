@@ -1,6 +1,6 @@
 // States (src/engine/polities.js) on a line of farming places: cohesion exactly, Boulding's radius, the border at
 // equal power, the reach of power projected (by steam and by sail) and nationalism's cut, the media's pull,
-// balancing, the elites replaced.
+// balancing, the elites replaced, supply cut off, the machines' arms, a fallen province's successors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Polities, asabiya, balance, KP } from '../src/engine/polities.js';
@@ -15,7 +15,7 @@ function line({ n = 200, N = 1e4, c0 = 100, L = 2000, J = 0, at = 99, params = {
   for (let c = 0; c < n; c++) off[c + 1] = off[c] + lists[c].length;
   const m = off[n], E = { off, nb: new Int32Array(m), hop: new Uint8Array(m), slope: new Float64Array(m).fill(1), km: new Float64Array(m).fill(100) };
   for (let c = 0; c < n; c++) lists[c].forEach((d, k) => { E.nb[off[c] + k] = d; });
-  const P = { ...PEOPLE, R_FORM: 0, R_ASA: 0, D_ASA: 0, C_POL0: L, K_POL: 0, L_POLMAX: Infinity, K_EXIT: 0, K_RUG: 0, W_DEATH: 0, B_LOC: 0.05, COH0: 0.5, K_BAL: 0, ...params };   // no frontier, no war's toll, no balancing, cohesion ten times the resistance: the geometry alone
+  const P = { ...PEOPLE, R_FORM: 0, R_ASA: 0, D_ASA: 0, C_POL0: L, K_POL: 0, L_POLMAX: Infinity, K_EXIT: 0, K_RUG: 0, W_DEATH: 0, B_LOC: 0.05, COH0: 0.5, K_BAL: 0, H_SUP: 0, ...params };   // no frontier, no war's toll, no balancing, supply whole wherever held (only a cut stops it), cohesion ten times the resistance: the geometry alone
   const wol = new Float32Array(5 * n);
   for (let c = 0; c < n; c++) wol[5 * c + 3] = 1;
   const pp = {
@@ -511,4 +511,51 @@ test('a ruler renews the elites of the places it rules at κ × its share / T_RE
     assert.ok(pol.owner(c) === k && Math.abs(pol.renew(c) - want) < 1e-15 && pol.rk === k, `place ${c}: ${pol.renew(c)} against ${want}`);
   }
   assert.equal(pol.renew(150), 0); assert.equal(pol.rk, -1);
+});
+
+test("supply: a state's link from its capital is its holdings' weakest share, cut by another state's land, joined by sea as it sails", () => {
+  // State 0 holds 15–45 (its capital at 30) and a piece 155–185; state 1 holds everything between; place 40 is
+  // split half and half. Beyond the split the link is g(½) = ½ (1 + H)/(½ + H); the piece, reached only across
+  // state 1's land, none; with both ends on the coast and the state sailing, the sea links it whole.
+  const n = 200, H = 0.05, g = h => h * (1 + H) / (h + H);
+  for (const [coastal, nu] of [[false, 0], [true, 1]]) {
+    const pp = line({ n, params: { H_SUP: H } }), pol = pp.pol;
+    pp.H.coast = new Uint8Array(n); if (coastal) for (const c of [30, 170]) pp.H.coast[c] = 1;
+    pp.nav = () => nu;
+    seat(pol, 30, 15);
+    const k1 = pol.list.length; pol.found(100, 1); for (let b = 46; b <= 154; b++) if (b !== 100) pol.claim(b, k1, 1);
+    for (let b = 155; b <= 185; b++) pol.claim(b, 0, 1);
+    pol.claim(40, 0, 0.5); pol.claim(40, k1, 0.5);
+    pol.advance(1e-9);
+    const sup = pol.list[0].sup;
+    assert.ok(sup[30] === 1 && Math.abs(sup[35] - 1) < 1e-6 && Math.abs(sup[42] - g(0.5)) < 1e-6, `core ${sup[35]}, past the split ${sup[42]} against ${g(0.5)}`);
+    if (!coastal) assert.ok(sup[170] === 0 && sup[160] === 0, `cut off: ${sup[170]}`);
+    else assert.ok(Math.abs(sup[170] - 1) < 1e-6 && Math.abs(sup[175] - 1) < 1e-6, `by sea: ${sup[170]}, ${sup[175]}`);
+  }
+});
+
+test('the machines fight: a state whose places hold machines pushes its border out, as if their work were its people', () => {
+  // Two states of equal cohesion; machines worth m people at each place left of the midpoint, held as its people
+  // are. The border moves right of the midpoint, at most (L/2) ln(1 + m/N) (where the machines stand on both sides of it).
+  const n = 200, c0 = 100, L = 4000, N = 1e4, m = 1e4;
+  const pp = line({ n, c0, L, N, params: { POL_G: 12 } }), pol = pp.pol;
+  seat(pol, 60); seat(pol, 140);
+  pp.aiM = new Float64Array(n); for (let c = 0; c < 100; c++) pp.aiM[c] = m;
+  for (let k = 0; k < 800; k++) { pol.advance(10); pp.t += 10; }
+  const b = half(held(pol, 0, n), 60, 1), most = 100 + (L / 2) * Math.log(1 + m / N) / c0;
+  assert.ok(b > 100.5 && b < most + 0.3, `border ${b}, at most ${most}`);
+});
+
+test("a fallen province founds a successor at its own scale, and a place never held doesn't", () => {
+  // Cities of N_SEC everywhere; a state holds 90–110, then falls. Its places remember its hold, so one of them
+  // founds at once (R_SEC, made large); the never-held places, at R_FORM (made tiny) and N_STATE's scale, don't.
+  const n = 200, pp = line({ n, params: { R_FORM: 1e-9, R_SEC: 1e4, T_LEG: 1e9, A_ORG: 1e9 } }), pol = pp.pol, P = pp.P;   // no secession (A_ORG): only the fallen province's founding
+  pp.city = new Float64Array(n).fill(P.N_SEC);
+  const k = seat(pol, 100, 10);
+  pol.advance(1); pp.t += 1;
+  assert.ok(pol.leg[100] > 0.9 && pol.leg[199] === 0, `legacy ${pol.leg[100]}, ${pol.leg[199]}`);
+  P.N_DIE = Infinity;   // the state falls in the next step
+  pol.advance(1); pp.t += 1;
+  const born = pol.list.filter((q, j) => j !== k && q.died === null);
+  assert.ok(born.length > 0 && born.every(q => pol.leg[q.cap] > 0.5), `successors at ${born.map(q => q.cap)}, legacy ${born.map(q => pol.leg[q.cap].toFixed(2))}`);
 });

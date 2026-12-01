@@ -41,7 +41,7 @@ import { Planet, PLANET, CLIMATE, CARBON } from './planet.js';
 import { isEarth, loadEarth } from './earth.js';
 import { PLUMES } from './plumes.js';
 import { Year, YEAR } from './year.js';
-import { monthAt } from './orbit.js';
+import { monthAt, EARTH_PEOPLE_EPOCH } from './orbit.js';
 import { accumulatePass, drawnPass } from './landscape.js';
 import { NZ } from './climate.js';
 import { surfaceFields, lakeFields } from '../render/surface.js';
@@ -102,7 +102,7 @@ self.onmessage = e => {
 
 // The planet, from its seed (today's Earth from its data: src/engine/earth.js).
 async function boot(m) {
-  P = new Planet(m.seed, { level: m.level, earth: isEarth(m.seed) ? await loadEarth() : null });
+  P = new Planet(m.seed, { level: m.level, earth: isEarth(m.seed) ? await loadEarth() : null, orbitEpoch: isEarth(m.seed) && m.scenario === 'people' ? EARTH_PEOPLE_EPOCH : 0 });
   // The ground steps live on the GPU only (on the CPU a month costs ~13 ms at level 7); the
   // lakes rebuild for the ice at most once a second.
   P.ground.cpuLive = false; P.lakesMinGap = 1000;

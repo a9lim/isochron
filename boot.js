@@ -18,7 +18,7 @@ export const LEVEL = Math.max(5, Math.min(7, +(query.get('level') || (LIGHT ? 6 
 export const engine = new Worker(new URL('./src/engine/worker.js', import.meta.url), { type: 'module' });
 const early = [];
 engine.onmessage = e => early.push(e);
-engine.postMessage({ type: 'init', seed, level: LEVEL });
+engine.postMessage({ type: 'init', seed, level: LEVEL, scenario: query.get('scenario') });
 
 /** The engine's messages to `handler` from here on, those it posted before first. */
 export function takeEngine(handler) {

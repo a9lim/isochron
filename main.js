@@ -17,7 +17,7 @@
 import { buildGrid, cellCount } from './src/grid/icosphere.js';
 import { Record } from './src/engine/record.js';
 import { ClimateView, YearView } from './src/engine/mirror.js';
-import { OrbitCycles, EARTH_CYCLES } from './src/engine/orbit.js';
+import { OrbitCycles, EARTH_CYCLES, EARTH_PEOPLE_EPOCH } from './src/engine/orbit.js';
 import { seed, LEVEL, engine, takeEngine } from './boot.js';
 import { isEarth } from './src/engine/earth.js';
 import { GTS2012, CNS_START } from './src/engine/gpts.js';
@@ -91,7 +91,7 @@ const land = { flux: { eroded: 0, toSea: 0 } };
 const plumes = { hot: [], lips: [] };
 const year = new YearView();
 const eruptionSeen = new Map();     // each eruption's key → when (ms) the page's clock passed it
-const P = { years: 0, seaLevel0: 0, landBank: 0, record: new Record(), orbit: new OrbitCycles(seed, isEarth(seed) ? EARTH_CYCLES : null), agg: null, get ocean() { return climate.ocean; } };
+const P = { years: 0, seaLevel0: 0, landBank: 0, record: new Record(), orbit: new OrbitCycles(seed, isEarth(seed) ? EARTH_CYCLES : null, isEarth(seed) && query.get('scenario') === 'people' ? EARTH_PEOPLE_EPOCH : 0), agg: null, get ocean() { return climate.ocean; } };
 let wx = null;                     // the weather, on the GPU (src/gpu/weather.js), once there is a device
 const polarity = new Polarity(seed, -400, isEarth(seed) ? { reversals: GTS2012, quietFrom: CNS_START } : null);
 const scheduler = new Scheduler([{ name: 'plates', step: PLATE_STEP, budget: 4 }]);

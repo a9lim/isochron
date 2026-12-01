@@ -5,6 +5,8 @@
 // ice. The planet steps at most every PLANET_DT years of the people's clock (and at least a
 // year), its climate every CLIMATE_MAX years or sooner when the forcing, CO₂ or land use has moved.
 import { fieldsOf, PeopleLink } from '../../src/engine/peoplelink.js';
+import { EARTH_PEOPLE_EPOCH } from '../../src/engine/orbit.js';
+import { isEarth } from '../../src/engine/earth.js';
 
 export const COUPLE = {
   PLANET_DT: 50, PLANET_MIN: 1,      // years: the planet's step at most, at least
@@ -15,6 +17,8 @@ export const COUPLE = {
 export class Live {
   constructor(P, people) {
     this.P = P; this.p = people; this.live = true;
+    // Today's Earth's orbit as the page's People scenario runs it: from its first people's past (EARTH_PEOPLE_EPOCH).
+    if (isEarth(P.seed)) P.orbit.epoch = EARTH_PEOPLE_EPOCH + (people.t - P.years) / 1000;
     // The regolith re-makes its opening layer once more after the climate settles; let it do so
     // before any tillage is added (inside the first fast step it would take tillage as its balance).
     P.regolith.advance(0);

@@ -32,6 +32,15 @@ Next: canals across land as works (a short land gap between two waters, built wh
 
 Assimilation is now a trickle (R_ASSIM 2×10⁻⁵: ~2% of the people come from the archaics when they're gone, against two thirds at 2×10⁻³). So the first people leave Africa when their knowledge lets them, rather than by absorbing whoever they meet: Sahul 104 → 47 kyr before early takeoff, Europe 78 → 67, the forager era ~165 → ~217 kyr. Retunes and releases slimmed to the fewest draws that show the thing (AGENTS.md).
 
+## States and the race (2026-11-30)
+
+a9's four, one batch before the game, recalibrated at its end:
+
+1. **The race**: states step with the people, at most yearly (one state step fell between takeoff and the dial before, ~5 now); the machines' work counts in arms (`K_MACH`); each group's AI research makes its share of the world's algorithmic advance again in its labs (`dF`: self-improvement by group, where it had been the world's alone), so a lead compounds where the leak and closure let it; the border norm binds as far as the rest could deter the gainer.
+2. **Supply** (`Polities.supply`): a state's arms and projection count as far as its holdings link them to its capital (land, short crossings, the open sea as it sails or steams). Before, inland pieces cut off by other states' land held 0.6–1.5% of the held people in the industrial era, single pieces tens of millions thousands of km from their capitals.
+3. **Fallen provinces**: a state's hold, remembered over `T_LEG`, moves a founding toward a successor's seat and rate, so a fallen state's provinces found petty states, and a gap stands where its cities fell with it (before: half the changes of hands before 3 kyr pre-industry, a quarter after, went through a stateless spell of ~2–5 centuries).
+4. **The orbit**: the People scenario runs Earth's orbit from its first people's past (`EARTH_PEOPLE_EPOCH`), so its dial falls about today; ice that answers the orbit is the climate round's.
+
 ## Then: the game (batch 5)
 
 Parked behind batch 4 (a9, 2026-11-25). Its last act takes the race's coordination, safety and claims (a9, 2026-11-28; the race's economics are batch 4.5's). The endings' draw reads a state (seam rule 4).

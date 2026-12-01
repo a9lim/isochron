@@ -228,6 +228,25 @@ test("AI by polity: a group's algorithms are held where its labs stand, so poore
   assert.ok(G2.za[G2.gOf[0]] >= za0 - 1e-12, `after taking poorer land: ${G2.za[G2.gOf[0]]} against ${za0} (its researchers' mean alone ${raw((1e6 * 10 + 1e8 * 7) / 1.01e8)})`);
 });
 
+test("recursive self-improvement: a group's AI research makes its share of the world's algorithmic advance again, kept in its labs above its researchers' as they advance", () => {
+  // Two alike polities with a lab each; AI does a share sAI of research's output, the first's a quarter of AI's
+  // research. The step's advance dz in the world's algorithms is made again in its labs (dF), so next step its
+  // algorithms stand dz sAI/4 above its researchers', however far they (and production's z) have moved meanwhile.
+  const P = { ...PEOPLE }, nL = 3, z = 9.9, dt = 0.1, dz = 0.02, A = 3e8, sAI = 0.6;
+  const id = Int32Array.of(0, -1, -1, 1, -1, -1, -1, -1, -1), s = Float64Array.of(1, 0, 0, 1, 0, 0, 0, 0, 0);
+  const zl = Float64Array.of(10, 9.8, 7);
+  const pp = { P, nL, t: 0, Ntot: Float64Array.of(1e6, 1e6, 1e8), zl, sR: Float64Array.of(1, 1, 1),
+    wi: { D: Float64Array.of(1, 1, 0), B: new Float64Array(nL) }, pol: { id, s, list: [{ X: [0, 0], G: 1 }, { X: [0, 0], G: 1 }] } };
+  const E = { Kc: 1e9, Kq: 1e9, za: z };
+  const G1 = People.prototype.aiGroups.call(pp, E, z, dt), g0 = G1.gOf[0];
+  assert.ok(G1.za[g0] === G1.base[g0], 'no lead before any research');
+  G1.out.Ar.fill(0); G1.out.Ar[g0] = A; G1.out.Ar[G1.gOf[1]] = 3 * A;
+  People.prototype.aiAfter.call(pp, G1, dz, sAI);
+  zl[0] += 0.05; pp.t += dt;
+  const G2 = People.prototype.aiGroups.call(pp, E, z + dz, dt), h0 = G2.gOf[0];
+  assert.ok(Math.abs(G2.za[h0] - G2.base[h0] - dz * sAI / 4) < 1e-12, `the lead ${G2.za[h0] - G2.base[h0]} against ${dz * sAI / 4}`);
+});
+
 test('fossil carbon is kept: burned is what the stock lost', () => {
   const P = { ...PEOPLE, FOSSIL: 50 }, E = newEconomy(P);
   E.on = true; E.Kf = 1e8; E.Ke[0] = 1e9;

@@ -176,7 +176,9 @@
 //             chips it holds, the better of its own training run (its compute at its researchers'
 //             learning) and the models held where its labs stand (per cell, so conquest carries them),
 //             which leak toward the leader's by likeness less the leader's closure (by default from the
-//             rival's threat, its unlikeness and the leader's margin in years), and chips are withheld
+//             rival's threat, its unlikeness and the leader's margin in years); a group's AI research makes its
+//             share of the world's algorithmic advance again in its labs (`aiAfter`: self-improvement, each
+//             group's, so a lead compounds), and the machines' work counts in its arms; and chips are withheld
 //             from rivals alike; AI's work is traded as a service, so the tasks are the world's, done at
 //             the automatable shares the groups' AI work weighs, and its earnings go to the places where
 //             its machines stand.
@@ -657,9 +659,9 @@ export const PEOPLE = {
   // founding's places lifted toward its founders' COH0 (Ibn Khaldun); founded at R_FORM × x²/(1 + x²), x a stateless
   // city's people over N_STATE (softly: the first states found at cities of ~a third of it, Uruk's tens of
   // thousands; at 2 × 10⁴, ~2 kyr before Uruk's date), a successor's and a dynasty's seat over N_SEC; a lost capital's cohesion × CAP_LOSS; gone under N_DIE people; capitals marked past
-  // N_MARK; identity pulled toward the capital's at R_STATE × the share held (a9: softly); stepped every DT_POL
-  // years at least; shares past S_MIN.
-  DT_POL: 10, T_WAR: 20, POL_G: 3, B_LOC: 0.012, K_RUG: 1, K_EXIT: 2, Z_MIL: 1.5, M_HERD: 2, Z_RIDE: 4.6, W_RIDE: 0.15, DL_HERD: 0.5, DL_FISH: 0.5,
+  // N_MARK; identity pulled toward the capital's at R_STATE × the share held (a9: softly); stepped with the people (a9:
+  // at the economy's pace), at most every DT_POL years; shares past S_MIN.
+  DT_POL: 1, T_WAR: 20, POL_G: 3, B_LOC: 0.012, K_RUG: 1, K_EXIT: 2, Z_MIL: 1.5, M_HERD: 2, Z_RIDE: 4.6, W_RIDE: 0.15, DL_HERD: 0.5, DL_FISH: 0.5,
   C_POL0: 1000, K_POL: 25, L_POLMAX: 1e5, K_KIN: 1, S_MIN: 1e-3, D_META: 2, R_ASA: 0.07, D_ASA: 0.005, COH0: 0.7, A_MIN: 0.03, A_NAT: 0.6, Z_NAT: 6.5, W_NAT: 0.3,
   R_FORM: 5e-3, N_STATE: 1e5, N_SEC: 2e4, N_DIE: 1000, CAP_LOSS: 0.7, N_MARK: 1e6, R_STATE: 0.002, W_RIVAL: 0.1,
   // What states do (speculation): war's toll where allegiance moves, W_DEATH of those changing hands and W_WORKS
@@ -717,8 +719,15 @@ export const PEOPLE = {
   // Secession (batch 3b, src/engine/polities.js; synthesis, the values speculation): a held city's successor at
   // R_SEC a year at most, as its region's resistance passes its state's hold there (ρ^G/(1 + ρ^G), G = SEC_G),
   // as far as it's organized (its cohesion about A_ORG) and × (1 + K_SECP ψ); a schooled stateless place founds × (1 + K_NATF × its schooling); the border norm slows a state's
-  // gains of places another state holds × (1 + K_NORM × the media's span).
-  R_SEC: 0.02, SEC_G: 3, A_ORG: 0.3, K_SECP: 3, K_NATF: 10, K_NORM: 10,
+  // gains of places another state holds × (1 + K_NORM × the media's span × φ(what the rest field against it)).
+  // A fallen province's hold is remembered over T_LEG years (a founding there needs a successor's seat).
+  R_SEC: 0.02, SEC_G: 3, A_ORG: 0.3, K_SECP: 3, K_NATF: 10, K_NORM: 10, T_LEG: 100,
+  // The machines fight (a9, 2026-11-30; speculation): their work at a place counts in its arms as K_MACH people each.
+  // Self-improvement by group (speculation): K_RSI of its AI research's share of the world's algorithmic advance is
+  // made again in its labs (People.aiAfter).
+  // Supply (a9; synthesis, the value speculation): a state's arms and projection count as far as its holdings link
+  // them to its capital, the link's weakest held share h by h (1 + H_SUP)/(h + H_SUP) (src/engine/polities.js, `supply`).
+  K_MACH: 1, H_SUP: 0.05, K_RSI: 1,
   // Capacity and tribute (batch 3c, src/engine/polities.js; synthesis, the values speculation): a state's fiscal
   // capacity κ from KAP0 at founding, raised by war's pressure over T_KUP toward a ceiling KAP0 + (1 − KAP0)
   // σ((z − Z_KAP)/W_KAP) by its capital's production (its techniques of rule; Z_KAP a little past riding's), falling in
@@ -1077,7 +1086,7 @@ export function labourG(Lh, Kc, Kr, z, run, P, Kq, bmax, za, G, out = null) {
     const ar = Kq * d * chi * uq, apr = Kc * d * chi * uc, bo = r > 0 ? Math.min(Kr * r / cost, bmax * r) : 0, ap = softMin(P.PHI * apr, ur * bo, 4);
     Ar += ar; Aprod += apr; Ap += ap; bodies += bo; x = Math.max(x, cap.x);
     wc += (apr - ap) * cap.bc; wp += ap * cap.bp; sw += apr - ap; cb += d * cap.bc; cp += d * cap.bp; cx += d * chi; ds += d;
-    if (out) { out.Ac[g] = apr - ap; out.Ap[g] = ap; out.x[g] = cap.x; out.bc[g] = cap.bc; }
+    if (out) { out.Ac[g] = apr - ap; out.Ap[g] = ap; out.Ar[g] = ar; out.x[g] = cap.x; out.bc[g] = cap.bc; }
   }
   const bc = sw > 0 ? wc / sw : ds > 0 ? cb / ds : 0, bp = Ap > 0 ? wp / Ap : ds > 0 ? cp / ds : 0, Ac = Aprod - Ap, A = Ar + Aprod;
   const Gc = taskLabor((1 - P.PHI) * Lh, Ac, bc, P.SIGMA).L, Gp = taskLabor(P.PHI * Lh, Ap, bp, P.SIGMA).L;
@@ -3278,7 +3287,8 @@ export class People {
   /**
    * AI by polity (batch 4.5; K_AI, R_LEAK, CL_MAX, T_CL): the groups for the world's step (`labourG`), each
    * the compute, robots, research minds and models its polities hold (by their shares of each place; the
-   * stateless one group), its AI knowledge ALG of its researchers' learning and the rest production's, and the
+   * stateless one group), its AI knowledge ALG of its researchers' learning and the rest production's, above it
+   * the lead its labs' own AI research has made (`dF`, `aiAfter`: recursive self-improvement, each group's), and the
    * models it holds moved toward the leader's by the leak, less the leader's closure. Writes this.race: the
    * leader (its largest polity), its margin in years (its frontier's lead over the next at the frontier's pace),
    * the groups within a year of it, the closure toward them (compute-weighted). Null before any compute.
@@ -3287,13 +3297,14 @@ export class People {
     const P = this.P, nL = this.nL, pol = this.pol, list = pol.list, KPL = KPOL, wi = this.wi, N = this.Ntot, zl = this.zl, sR = this.sR, id = pol.id, sh = pol.s;
     const L = list.length, xF = this.xF && this.xF.length === nL ? this.xF : (this.xF = new Float64Array(nL).fill(-Infinity));
     const aF = this.aF && this.aF.length === nL ? this.aF : (this.aF = new Float64Array(nL).fill(-Infinity));
-    const pk = this.aiPk && this.aiPk.D.length >= L + 1 ? this.aiPk : (this.aiPk = Object.fromEntries(['D', 'B', 'm', 'mz', 'xh', 'ah'].map(k => [k, new Float64Array(2 * L + 64)])));
-    const { D, B, m, mz, xh, ah } = pk;
-    D.fill(0); B.fill(0); m.fill(0); mz.fill(0); xh.fill(-Infinity); ah.fill(-Infinity);
+    const dF = this.dF && this.dF.length === nL ? this.dF : (this.dF = new Float64Array(nL));
+    const pk = this.aiPk && this.aiPk.D.length >= L + 1 ? this.aiPk : (this.aiPk = Object.fromEntries(['D', 'B', 'm', 'mz', 'xh', 'ah', 'dh'].map(k => [k, new Float64Array(2 * L + 64)])));
+    const { D, B, m, mz, xh, ah, dh } = pk;
+    D.fill(0); B.fill(0); m.fill(0); mz.fill(0); xh.fill(-Infinity); ah.fill(-Infinity); dh.fill(0);
     let Dt = 0;
-    // A lab's models (xF) and algorithms (aF) are its holders' by their shares (a share w of its compute is log₁₀ w
-    // of a model's and ln w/θ_AI of the algorithms' efficiency).
-    const acc = (k, w, d, b, mm, c, lab) => { D[k] += w * d; B[k] += w * b; m[k] += w * mm; mz[k] += w * mm * zl[c]; if (lab && w > 0) { xh[k] = Math.max(xh[k], xF[c] + Math.log10(w)); ah[k] = Math.max(ah[k], aF[c] + Math.log(w) / P.THETA_AI); } };
+    // A lab's models (xF), algorithms (aF) and its own research's lead (dF) are its holders' by their shares (a share w
+    // of its compute is log₁₀ w of a model's and ln w/θ_AI of the algorithms' efficiency).
+    const acc = (k, w, d, b, mm, c, lab) => { D[k] += w * d; B[k] += w * b; m[k] += w * mm; mz[k] += w * mm * zl[c]; if (lab && w > 0) { const lw = Math.log(w) / P.THETA_AI; xh[k] = Math.max(xh[k], xF[c] + Math.log10(w)); ah[k] = Math.max(ah[k], aF[c] + lw); dh[k] = Math.max(dh[k], dF[c] + lw); } };
     for (let c = 0; c < nL; c++) {
       const d = wi.D[c], b = wi.B[c], mm = (sR ? sR[c] : 1) * N[c], lab = d > 0 || xF[c] > -Infinity;
       if (!(d > 0 || b > 0 || mm > 0)) continue;
@@ -3309,24 +3320,26 @@ export class People {
     order.sort((a, b) => D[b] - D[a]);
     const K = Math.min(P.K_AI, order.length), n = K + 2;
     let G = this.aiG;
-    if (!G || G.n !== n) G = this.aiG = { n, ...Object.fromEntries(['dc', 'rb', 'za', 'xH', 'aH', 'Dg', 'Bg', 'own', 'cl', 'like'].map(k => [k, new Float64Array(n)])), top: new Int32Array(n), out: Object.fromEntries(['Ac', 'Ap', 'x', 'bc'].map(k => [k, new Float64Array(n)])) };
+    if (!G || G.n !== n) G = this.aiG = { n, ...Object.fromEntries(['dc', 'rb', 'za', 'base', 'dl', 'xH', 'aH', 'Dg', 'Bg', 'own', 'cl', 'like'].map(k => [k, new Float64Array(n)])), top: new Int32Array(n), out: Object.fromEntries(['Ac', 'Ap', 'Ar', 'x', 'bc'].map(k => [k, new Float64Array(n)])) };
     const gOf = this.aiGof && this.aiGof.length >= L + 1 ? this.aiGof : (this.aiGof = new Int32Array(2 * L + 64));
     gOf.fill(K, 0, L); gOf[L] = K + 1;
     order.forEach((k, i) => { if (i < K) gOf[k] = i; });
     const mg = new Float64Array(n), mzg = new Float64Array(n);
-    G.Dg.fill(0); G.Bg.fill(0); G.xH.fill(-Infinity); G.aH.fill(-Infinity); G.top.fill(-1);
+    G.Dg.fill(0); G.Bg.fill(0); G.xH.fill(-Infinity); G.aH.fill(-Infinity); G.dl.fill(0); G.top.fill(-1);
     let Bt = 0;
     for (let k = 0; k <= L; k++) {
       const g = gOf[k];
       G.Dg[g] += D[k]; G.Bg[g] += B[k]; mg[g] += m[k]; mzg[g] += mz[k]; Bt += B[k];
       if (xh[k] > G.xH[g]) G.xH[g] = xh[k];
       if (ah[k] > G.aH[g]) G.aH[g] = ah[k];
+      if (dh[k] > G.dl[g]) G.dl[g] = dh[k];
       if (k < L && (G.top[g] < 0 || D[k] > D[G.top[g]])) G.top[g] = k;
     }
     const Kt = E.Kc + E.Kq, zA = E.za || z;
     for (let g = 0; g < n; g++) {
       G.dc[g] = G.Dg[g] / Dt; G.rb[g] = Bt > 0 ? G.Bg[g] / Bt : G.dc[g];   // the first robots go where the compute is
-      G.za[g] = Math.max(P.ALG * (mg[g] > 0 ? mzg[g] / mg[g] : zA) + (1 - P.ALG) * z, G.aH[g]);   // its research's algorithms, or the better its labs hold
+      G.base[g] = P.ALG * (mg[g] > 0 ? mzg[g] / mg[g] : zA) + (1 - P.ALG) * z;   // its researchers' algorithms
+      G.za[g] = Math.max(G.base[g] + G.dl[g], G.aH[g]);   // above them its labs' own research's lead, or the better its labs hold
       G.own[g] = Math.max(capability(Kt * G.dc[g], G.za[g], P).x, G.xH[g]);   // the best it has: its own run, its models
     }
     // The leader, its margin in years (at the frontier's pace), and each group's models moved toward its by the leak.
@@ -3363,23 +3376,36 @@ export class People {
   /**
    * After the world's step (batch 4.5): each lab's models are its holders' (the share-weighted frontier of the
    * groups holding it, kept: a lab doesn't forget), and where the machines' work stands for the next step's
-   * places (`aiW`: each group's cognitive work where its datacenters are, its physical where its robots are).
+   * places (`aiW`: each group's cognitive work where its datacenters are, its physical where its robots are;
+   * `aiM` the same in workers' worth, the polities' arms).
+   * Recursive self-improvement, each group's (speculation): its AI's research, a share sAI × Ar_g/ΣAr of the world's
+   * (sAI AI's share of research's output, by the tasks it can do), makes that share of the step's advance in the
+   * world's algorithms (`dz`) again, kept in its labs above its researchers' (`dF`: its own research's lead alone),
+   * so its AI's labour a chip and its capability pull ahead as its research grows with them, and leak out to the
+   * others as models do.
    */
-  aiAfter(G) {
+  aiAfter(G, dz = 0, sAI = 0) {
     const nL = this.nL, pol = this.pol, KPL = KPOL, wi = this.wi, id = pol.id, sh = pol.s, xF = this.xF, gOf = G.gOf, L = G.L, o = G.out;
     const w = this.aiW && this.aiW.length === nL ? this.aiW : (this.aiW = new Float64Array(nL));
-    let tot = 0;
-    for (let g = 0; g < G.n; g++) tot += o.Ac[g] + o.Ap[g];
+    const am = this.aiM && this.aiM.length === nL ? this.aiM : (this.aiM = new Float64Array(nL));
+    let tot = 0, ar = 0;
+    for (let g = 0; g < G.n; g++) { tot += o.Ac[g] + o.Ap[g]; ar += o.Ar[g] || 0; }
+    const dF = this.dF, up = dz > 0 && sAI > 0 && ar > 0 ? this.P.K_RSI * dz * sAI / ar : 0;
     for (let c = 0; c < nL; c++) {
-      w[c] = 0;
+      w[c] = 0; am[c] = 0;
       const d = wi.D[c], b = wi.B[c];
       if (!(d > 0 || b > 0)) continue;
-      let held = 0, xs = 0, as = 0;
-      const one = (g, s1) => { xs += s1 * G.xH[g]; as += s1 * G.za[g]; if (tot > 0) w[c] += s1 * ((G.Dg[g] > 0 ? o.Ac[g] * d / G.Dg[g] : 0) + (G.Bg[g] > 0 ? o.Ap[g] * b / G.Bg[g] : 0)) / tot; };
+      let held = 0, xs = 0, as = 0, ls = 0;
+      const one = (g, s1) => {
+        xs += s1 * G.xH[g]; as += s1 * G.za[g]; ls += s1 * (G.dl[g] + up * (o.Ar[g] || 0));   // its own research's lead alone (what leaked in is aF's)
+        const m = (G.Dg[g] > 0 ? o.Ac[g] * d / G.Dg[g] : 0) + (G.Bg[g] > 0 ? o.Ap[g] * b / G.Bg[g] : 0);
+        am[c] += s1 * m; if (tot > 0) w[c] += s1 * m / tot;
+      };
       for (let j = 0; j < KPL; j++) { const k = id[KPL * c + j]; if (k < 0) break; held += sh[KPL * c + j]; one(gOf[k], sh[KPL * c + j]); }
       one(gOf[L], Math.max(0, 1 - held));
       if (d > 0 && Number.isFinite(xs)) xF[c] = Math.max(xF[c], xs);
       if (d > 0 && Number.isFinite(as)) this.aF[c] = Math.max(this.aF[c], as);
+      if (d > 0 && dF && Number.isFinite(ls)) dF[c] = Math.max(dF[c], ls);
     }
   }
 
@@ -3743,7 +3769,8 @@ export class People {
       const sh = Lh > 0 ? this.placeShares(E, Lh) : null, Aw = sh && sh.so > 0 ? P.A_I0 * ex(P.THETA_I * (sh.zmax - P.Z_IND)) * sh.so : null;
       const M = sh ? this.markets(z, wantC) : null, G = this.aiGroups(E, z, dt);   // energy by market (`markets`, `fuel`); AI by polity (`aiGroups`)
       industrialStep(E, { Lh, z, za, A: Aw, eff: sh && sh.so > 0 ? sh.soE / sh.so : 1, M, G, Efood, Eoff, Ecdr, ending: end, sA, capR: this.solarRoom(), capS: this.swarmRoom(), keepF: 1 - phase, heatB: pause && pause.preserve ? P.HEAT_MAX * (1 - phase) + P.HEAT_HELD * phase : null }, dt, P);
-      if (G) this.aiAfter(G);
+      if (G) this.aiAfter(G, this.zaPrev != null ? za - this.zaPrev : 0, mR > 0 && E.AIr > 0 ? 1 - mR / taskLabor(mR, E.AIr, E.beta || 0, P.SIGMA).L : 0);   // AI's share of research's output, as `knowledge` joins it
+      this.zaPrev = za;
       this.placeSolar(E.Er);
       this.offBots = Math.max(this.offBots, E.ApS || 0); this.swPeak = Math.max(this.swPeak, E.cs || 0);
       const gF = Efood + Eoff > 0 ? E.EfoodGot / (Efood + Eoff) : 1;
