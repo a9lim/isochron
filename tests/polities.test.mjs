@@ -1,6 +1,6 @@
 // States (src/engine/polities.js) on a line of farming places: cohesion exactly, Boulding's radius, the border at
 // equal power, the reach of power projected (by steam and by sail) and nationalism's cut, the media's pull,
-// balancing, the elites replaced, supply cut off, the machines' arms, a fallen province's successors.
+// balancing, the elites replaced, supply cut off, the machines' arms.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Polities, asabiya, balance, KP } from '../src/engine/polities.js';
@@ -544,18 +544,4 @@ test('the machines fight: a state whose places hold machines pushes its border o
   for (let k = 0; k < 800; k++) { pol.advance(10); pp.t += 10; }
   const b = half(held(pol, 0, n), 60, 1), most = 100 + (L / 2) * Math.log(1 + m / N) / c0;
   assert.ok(b > 100.5 && b < most + 0.3, `border ${b}, at most ${most}`);
-});
-
-test("a fallen province founds a successor at its own scale, and a place never held doesn't", () => {
-  // Cities of N_SEC everywhere; a state holds 90–110, then falls. Its places remember its hold, so one of them
-  // founds at once (R_SEC, made large); the never-held places, at R_FORM (made tiny) and N_STATE's scale, don't.
-  const n = 200, pp = line({ n, params: { R_FORM: 1e-9, R_SEC: 1e4, T_LEG: 1e9, A_ORG: 1e9 } }), pol = pp.pol, P = pp.P;   // no secession (A_ORG): only the fallen province's founding
-  pp.city = new Float64Array(n).fill(P.N_SEC);
-  const k = seat(pol, 100, 10);
-  pol.advance(1); pp.t += 1;
-  assert.ok(pol.leg[100] > 0.9 && pol.leg[199] === 0, `legacy ${pol.leg[100]}, ${pol.leg[199]}`);
-  P.N_DIE = Infinity;   // the state falls in the next step
-  pol.advance(1); pp.t += 1;
-  const born = pol.list.filter((q, j) => j !== k && q.died === null);
-  assert.ok(born.length > 0 && born.every(q => pol.leg[q.cap] > 0.5), `successors at ${born.map(q => q.cap)}, legacy ${born.map(q => pol.leg[q.cap].toFixed(2))}`);
 });

@@ -535,7 +535,8 @@ export const PEOPLE = {
   // algorithms the better of its researchers' learning's and those its labs hold (`aF`: else a conquest of poorer
   // land lowered them, and the leader's work, e-fold per 0.025 of the mean). Its models and algorithms move toward
   // the leader's at R_LEAK a year × how alike its rulers are to the leader's (open models ~a year behind the
-  // frontier, from memory) × (1 − closure). By default the leader closes toward a rival by CL_MAX × its threat
+  // frontier, from memory) × (1 − closure) × (1 − AI's share of research's output: the leak is people's, papers' and
+  // staff's, so it slows through the takeoff and stops as AI does the research; a9). By default the leader closes toward a rival by CL_MAX × its threat
   // (balancing's φ of what it can field against the leader's) × its unlikeness × (1 − e^{−margin/T_CL}), the
   // margin its lead in years at the frontier's pace over T_PACE (a leader with something to keep).
   K_AI: 12, R_LEAK: 1, CL_MAX: 0.9, T_CL: 1, T_PACE: 1,
@@ -660,8 +661,8 @@ export const PEOPLE = {
   // city's people over N_STATE (softly: the first states found at cities of ~a third of it, Uruk's tens of
   // thousands; at 2 × 10⁴, ~2 kyr before Uruk's date), a successor's and a dynasty's seat over N_SEC; a lost capital's cohesion × CAP_LOSS; gone under N_DIE people; capitals marked past
   // N_MARK; identity pulled toward the capital's at R_STATE × the share held (a9: softly); stepped with the people (a9:
-  // at the economy's pace), at most every DT_POL years; shares past S_MIN.
-  DT_POL: 1, T_WAR: 20, POL_G: 3, B_LOC: 0.012, K_RUG: 1, K_EXIT: 2, Z_MIL: 1.5, M_HERD: 2, Z_RIDE: 4.6, W_RIDE: 0.15, DL_HERD: 0.5, DL_FISH: 0.5,
+  // at the economy's pace), at most every DT_POL years (a day); shares past S_MIN.
+  DT_POL: 1 / 365.25, T_WAR: 20, POL_G: 3, B_LOC: 0.012, K_RUG: 1, K_EXIT: 2, Z_MIL: 1.5, M_HERD: 2, Z_RIDE: 4.6, W_RIDE: 0.15, DL_HERD: 0.5, DL_FISH: 0.5,
   C_POL0: 1000, K_POL: 25, L_POLMAX: 1e5, K_KIN: 1, S_MIN: 1e-3, D_META: 2, R_ASA: 0.07, D_ASA: 0.005, COH0: 0.7, A_MIN: 0.03, A_NAT: 0.6, Z_NAT: 6.5, W_NAT: 0.3,
   R_FORM: 5e-3, N_STATE: 1e5, N_SEC: 2e4, N_DIE: 1000, CAP_LOSS: 0.7, N_MARK: 1e6, R_STATE: 0.002, W_RIVAL: 0.1,
   // What states do (speculation): war's toll where allegiance moves, W_DEATH of those changing hands and W_WORKS
@@ -720,8 +721,7 @@ export const PEOPLE = {
   // R_SEC a year at most, as its region's resistance passes its state's hold there (ρ^G/(1 + ρ^G), G = SEC_G),
   // as far as it's organized (its cohesion about A_ORG) and × (1 + K_SECP ψ); a schooled stateless place founds × (1 + K_NATF × its schooling); the border norm slows a state's
   // gains of places another state holds × (1 + K_NORM × the media's span × φ(what the rest field against it)).
-  // A fallen province's hold is remembered over T_LEG years (a founding there needs a successor's seat).
-  R_SEC: 0.02, SEC_G: 3, A_ORG: 0.3, K_SECP: 3, K_NATF: 10, K_NORM: 10, T_LEG: 100,
+  R_SEC: 0.02, SEC_G: 3, A_ORG: 0.3, K_SECP: 3, K_NATF: 10, K_NORM: 10,
   // The machines fight (a9, 2026-11-30; speculation): their work at a place counts in its arms as K_MACH people each.
   // Self-improvement by group (speculation): K_RSI of its AI research's share of the world's algorithmic advance is
   // made again in its labs (People.aiAfter).
@@ -3362,7 +3362,7 @@ export class People {
       const q = G.top[g] >= 0 ? list[G.top[g]] : null, lk = like(q, ql), x = q && ql && ql.G > 0 ? (q.G || 0) / ql.G : 0, thr = x * x / (1 + x * x);
       const cl = P.CL_MAX * thr * (1 - lk) * (1 - Math.exp(-margin / P.T_CL));
       G.cl[g] = cl; G.like[g] = lk;
-      const lf = 1 - Math.exp(-P.R_LEAK * lk * (1 - cl) * dt);   // models and algorithms leak alike
+      const lf = 1 - Math.exp(-P.R_LEAK * lk * (1 - cl) * (1 - (this.sAI || 0)) * dt);   // models and algorithms leak alike, by people (papers, staff): as AI does the research, its secrets stay in the datacenters
       G.xH[g] = G.own[g] + lf * Math.max(0, F - G.own[g]);
       G.za[g] += lf * Math.max(0, zaL - G.za[g]);
       if (G.dc[g] > 0 && (F - G.xH[g]) / pace < 1) near++;
@@ -3769,7 +3769,8 @@ export class People {
       const sh = Lh > 0 ? this.placeShares(E, Lh) : null, Aw = sh && sh.so > 0 ? P.A_I0 * ex(P.THETA_I * (sh.zmax - P.Z_IND)) * sh.so : null;
       const M = sh ? this.markets(z, wantC) : null, G = this.aiGroups(E, z, dt);   // energy by market (`markets`, `fuel`); AI by polity (`aiGroups`)
       industrialStep(E, { Lh, z, za, A: Aw, eff: sh && sh.so > 0 ? sh.soE / sh.so : 1, M, G, Efood, Eoff, Ecdr, ending: end, sA, capR: this.solarRoom(), capS: this.swarmRoom(), keepF: 1 - phase, heatB: pause && pause.preserve ? P.HEAT_MAX * (1 - phase) + P.HEAT_HELD * phase : null }, dt, P);
-      if (G) this.aiAfter(G, this.zaPrev != null ? za - this.zaPrev : 0, mR > 0 && E.AIr > 0 ? 1 - mR / taskLabor(mR, E.AIr, E.beta || 0, P.SIGMA).L : 0);   // AI's share of research's output, as `knowledge` joins it
+      this.sAI = mR > 0 && E.AIr > 0 ? 1 - mR / taskLabor(mR, E.AIr, E.beta || 0, P.SIGMA).L : 0;   // AI's share of research's output, as `knowledge` joins it
+      if (G) this.aiAfter(G, this.zaPrev != null ? za - this.zaPrev : 0, this.sAI);
       this.zaPrev = za;
       this.placeSolar(E.Er);
       this.offBots = Math.max(this.offBots, E.ApS || 0); this.swPeak = Math.max(this.swPeak, E.cs || 0);

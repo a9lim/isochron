@@ -34,11 +34,11 @@ Assimilation is now a trickle (R_ASSIM 2×10⁻⁵: ~2% of the people come from 
 
 ## States and the race (2026-11-30)
 
-a9's four, one batch before the game, recalibrated at its end:
+a9's four, one batch before the game, recalibrated at its end (branch `states-batch`):
 
-1. **The race**: states step with the people, at most yearly (one state step fell between takeoff and the dial before, ~5 now); the machines' work counts in arms (`K_MACH`); each group's AI research makes its share of the world's algorithmic advance again in its labs (`dF`: self-improvement by group, where it had been the world's alone), so a lead compounds where the leak and closure let it; the border norm binds as far as the rest could deter the gainer.
+1. **The race**: states step with the people, at most daily (one state step fell between takeoff and the dial before); the leak slows as AI does the research (× 1 − its share of research's output: a9); the machines' work counts in arms (`K_MACH`); each group's AI research makes its share of the world's algorithmic advance again in its labs (`dF`: self-improvement by group, where it had been the world's alone), so a lead compounds where the leak and closure let it; the border norm binds as far as the rest could deter the gainer.
 2. **Supply** (`Polities.supply`): a state's arms and projection count as far as its holdings link them to its capital (land, short crossings, the open sea as it sails or steams). Before, inland pieces cut off by other states' land held 0.6–1.5% of the held people in the industrial era, single pieces tens of millions thousands of km from their capitals.
-3. **Fallen provinces**: a state's hold, remembered over `T_LEG`, moves a founding toward a successor's seat and rate, so a fallen state's provinces found petty states, and a gap stands where its cities fell with it (before: half the changes of hands before 3 kyr pre-industry, a quarter after, went through a stateless spell of ~2–5 centuries).
+3. **Fallen provinces**: held back (a9, 2026-12-01; `docs/CALIBRATION.md`, *Stateless gaps*).
 4. **The orbit**: the People scenario runs Earth's orbit from its first people's past (`EARTH_PEOPLE_EPOCH`), so its dial falls about today; ice that answers the orbit is the climate round's.
 
 ## Then: the game (batch 5)

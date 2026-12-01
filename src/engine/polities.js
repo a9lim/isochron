@@ -42,9 +42,7 @@
 //               year, x its city's people over N_STATE (Carneiro's circumscription is in π₀'s exit),
 //               uniting its region: the free share of its catchment, e-fold over its reach, its
 //               founders' cohesion COH0 brought to the places it takes (Ibn Khaldun's dynasty), its own
-//               cohesion (and a herders' state's riders) theirs from its first step (`tally`). Where a state
-//               held the place (its legacy ℓ, the share held, fading over T_LEG), the seat and rate are a
-//               successor's, N_SEC and R_SEC, as far as ℓ: a fallen province's governors and lords found petty states.
+//               cohesion (and a herders' state's riders) theirs from its first step (`tally`).
 //               A polity that loses its capital moves it to its largest city held, its cohesion ×
 //               CAP_LOSS; one holding fewer than N_DIE people is gone.
 // Empires (batch 2b, landing 1; synthesis):
@@ -243,7 +241,6 @@ export class Polities {
     this.S = new Float64Array(nL).fill(pp.P.COH0); // each place's cohesion (asabiya)
     this.ex = new Float64Array(nL);               // the spare room among its land neighbours (its people's exit; src/engine/classes.js reads it too)
     this.fr = new Float64Array(nL);               // its metaethnic frontier's weight
-    this.leg = new Float64Array(nL);              // the administration it had, fading (a fallen province founds at its scale)
     this.rv = new Float64Array(nL).fill(1);       // its new ideas' lift by its states' rivals
     this.cid = new Int32Array(KC * nL); this.cpi = new Float64Array(KC * nL);
     this.list = [];                               // every polity yet: { cap, coh, born, died, hue, N, A, P, L, f; X (its identity), kap (its fiscal capacity), camp (a herders' state), steppe (founded as one); peakN, peakT, peakA, parent; O, pos, rev (office: src/engine/classes.js) }
@@ -258,7 +255,7 @@ export class Polities {
     this.ver = 0;                                 // bumped each step (for drawing)
   }
 
-  /** The polities over a step, at the economy's pace, at most every DT_POL years (a year: the takeoff's steps of hours would each cost a step). */
+  /** The polities over a step, at the economy's pace, at most every DT_POL years (a day: the dial's steps of hours would each cost one). */
   step(dt) {
     this.owed += dt;
     if (this.owed < this.pp.P.DT_POL) return;
@@ -816,26 +813,9 @@ export class Polities {
     // them (× π₀^γ against its own and the states' powers there: herders count free to a herders' state
     // where a settled one holds all it can of them).
     // (A herders' place founds by whichever of the two gathers more, its city or its riders.)
-    // A fallen province founds at a province's scale (a9; synthesis): its legacy ℓ, the share its states held where
-    // one owned it (half or more: a province, its governors or its vassal lords; a contested march leaves none, or its
-    // marches founded states that fought their parents without end), remembered and fading over T_LEG, moves the seat a
-    // founding needs from N_STATE toward a successor's N_SEC and its rate from R_FORM toward R_SEC (geometrically), so
-    // a fallen state's provinces found petty states within decades; a gap stands where its cities fell with it. (By
-    // κ × the share held, the agrarian era's ~0.3 left its gaps as they were.)
-    // (A founding reads the legacy's mean over the step, ℓ (T_LEG/dt)(1 − e^{−dt/T_LEG}) where it fades: the agrarian era's
-    // steps of centuries had faded it within the step its state fell in.)
-    const leg = this.leg, fL = Math.exp(-dt / P.T_LEG), mL = dt > 0 ? (P.T_LEG / dt) * (1 - fL) : 1, lgS = this.lgS && this.lgS.length === nL ? this.lgS : (this.lgS = new Float64Array(nL));
-    for (let c = 0; c < nL; c++) {
-      let adm = 0;
-      if (d[c] > 0) for (let j = 0; j < KP; j++) { if (id[KP * c + j] < 0) break; adm += s[KP * c + j]; }
-      adm = d[c] > 0 && id[KP * c] >= 0 && s[KP * c] >= 0.5 * d[c] ? Math.min(1, adm / d[c]) : 0;   // a province's
-      lgS[c] = Math.max(adm, leg[c] * mL);
-      leg[c] = Math.max(adm, leg[c] * fL);
-    }
     if (city) for (let c = 0; c < nL; c++) {
       if (!(d[c] > 0)) continue;
-      const lg = lgS[c], nF = Math.pow(P.N_STATE, 1 - lg) * Math.pow(P.N_SEC, lg);
-      const xc = (Math.max(city[c], nat[c] * N[c]) / nF) ** 2;
+      const xc = (Math.max(city[c], nat[c] * N[c]) / P.N_STATE) ** 2;
       const xh = P.N_CAMP > 0 && nat[c] <= 0.5 && T[c] > 0 && W[5 * c + 1] >= 0.5 * T[c] ? this.ride * (1 + mH) * rH[c] * rSo[c] / (P.N_CAMP * P.N_CAMP) : 0;
       const herd = xh > xc;
       if (!herd && !(city[c] > 0 || nat[c] > 0.5)) continue;
@@ -846,7 +826,7 @@ export class Polities {
       if (!(free > 0.5 * dd)) continue;
       let ride = 1;
       if (herd) { let pc = 0; for (let j = 0; j < KC; j++) { const k = cid[KC * c + j]; if (k < 0) break; pc += Math.pow(cpi[KC * c + j], P.POL_G); } const p0 = Math.pow(pi0[c], P.POL_G); ride = p0 + pc > 0 ? p0 / (p0 + pc) : 1; }
-      const x2 = herd ? xh : xc, r = (herd ? P.R_FORM * ride : Math.pow(P.R_FORM, 1 - lg) * Math.pow(P.R_SEC, lg) * (1 + P.K_NATF * nat[c])) * x2 / (1 + x2) * free / dd;
+      const x2 = herd ? xh : xc, r = P.R_FORM * (herd ? ride : 1 + P.K_NATF * nat[c]) * x2 / (1 + x2) * free / dd;
       if (this.rng.uniform() < 1 - Math.exp(-r * dt)) this.found(c, free, herd);
     }
     if (pp.captives) pp.captives();

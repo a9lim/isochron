@@ -222,6 +222,11 @@ test("AI by polity: a group's algorithms are held where its labs stand, so poore
   assert.ok(Math.abs(za0 - raw(10)) < 1e-12, `the leader's own: ${za0}`);
   const lf = 1 - Math.exp(-P.R_LEAK * dt);
   assert.ok(Math.abs(G1.za[g1] - (raw(9.8) + lf * (za0 - raw(9.8)))) < 1e-12, `the rival's leaked: ${G1.za[g1]}`);
+  // As AI does a share sAI of research's output, the leak (people's, papers') slows by 1 − sAI.
+  pp.sAI = 0.75;
+  const G1s = People.prototype.aiGroups.call(pp, E, z, dt), lfs = 1 - Math.exp(-P.R_LEAK * (1 - 0.75) * dt);
+  assert.ok(Math.abs(G1s.za[G1s.gOf[1]] - (raw(9.8) + lfs * (G1s.za[G1s.gOf[0]] - raw(9.8)))) < 1e-12, `the slowed leak: ${G1s.za[G1s.gOf[1]]}`);
+  pp.sAI = 0;
   People.prototype.aiAfter.call(pp, G1);
   id[6] = 0; s[6] = 1; pp.t += dt;
   const G2 = People.prototype.aiGroups.call(pp, E, z, dt);
